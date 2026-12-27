@@ -358,6 +358,8 @@ async function main() {
     check("el saludo, con sus palabras exactas", await until(() => voiceSaid("Aló, mayordomo de Mi PC, en la sesión Tienda, dime."), 8000), received.filter((m) => m.type !== "input_audio_buffer.append").map((m) => JSON.stringify(m).slice(0, 160)))
     const speakerA = speakAlong()
     await sleep(1500)
+    // The opening note to the butler (always one) can take longer on a slow computer: it is not part of this turn.
+    await until(() => butlerCalls > 0, 15_000)
     const callsBefore = butlerCalls
     person("cuántos archivos hay")
     check("la petición llegó a la sesión REAL y su respuesta (del modelo simulado) se dijo en la llamada", await until(() => voiceSaid("Hay tres archivos en la carpeta."), 40_000, 100), received.filter((m) => m.type !== "input_audio_buffer.append").slice(-3).map((m) => JSON.stringify(m).slice(0, 200)))
