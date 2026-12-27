@@ -4,8 +4,10 @@
  * a prompt leaks into the text and invents sentences. Errors carry `retryAfterMs`; a 429 or quota error rests only that model.
  */
 import { readFileSync } from "node:fs"
+import { cutWav, planCut, type Piece } from "./hex-cut.js"
 import { TRANSCRIPTION_PATH, parseModelRef, transcriptionBody } from "./voice/speech.js"
 import type { Second } from "./hex-pass.js"
+import { MIN_BILLED_SECONDS } from "./hex-store.js"
 import type { ServerJson } from "./ui-server.js"
 
 /** Milliseconds a provider asks to wait: `retryAfterMs` in the error, a Retry-After in seconds, or "try again in 4m26s" in its message. */
@@ -33,14 +35,29 @@ export function limitOf(status: number, body: unknown): { retryAfterMs?: number 
   return wait === undefined ? {} : { retryAfterMs: wait }
 }
 
-export function secondTranscriber(options: { model: string; call: ServerJson; read?: (file: string) => Buffer }): (wav: string) => Promise<Second> {
+/** A cut must save at least this much audio to be worth the risk of having to send the whole recording after it. */
+const WORTH_MS = 3000
+
+/** Where to cut a recording for the letters `from`–`to` of its text, or undefined to send it whole (core/hex-cut.ts). */
+export function pieceOf(wav: string, text: string, from: number, to: number): Piece | undefined {
+  try {
+    return planCut(readFileSync(wav), text, from, to, { least: MIN_BILLED_SECONDS * 1000, worth: WORTH_MS })
+  } catch {
+    return undefined
+  }
+}
+
+export function secondTranscriber(options: { model: string; call: ServerJson; read?: (file: string) => Buffer }): (wav: string, piece?: Piece) => Promise<Second> {
   const model = parseModelRef(options.model)
   const read = options.read ?? ((file: string) => readFileSync(file))
-  return async (wav) => {
+  return async (wav, piece) => {
     if (!model) return { kind: "error" }
     let bytes: Buffer
     try {
-      bytes = read(wav)
+      const whole = read(wav)
+      const part = piece ? cutWav(whole, piece) : whole
+      if (!part) return { kind: "error" }
+      bytes = part
     } catch {
       return { kind: "error" }
     }

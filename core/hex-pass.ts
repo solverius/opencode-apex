@@ -1,17 +1,22 @@
 /**
- * One pass of the Hex tuner (docs/HEX.md): new recordings → second transcription (queue on disk, budgets, pauses) → the repeated
+ * One pass of the Hex tuner (docs/HEX.md): new recordings → the filter (core/hex-sift.ts) → second transcription of the doubtful
+ * ones (queue on disk, budgets, pauses) → the repeated
  * mistakes of KNOWN terms → the agent proposes → code checks, tries on the saved recordings and applies or leaves a proposal.
  * The outside (Hex, the second transcriber, the agent, the clock, the machine's power) is injected.
  * Nothing here logs dictation text; results are counts and words like "hour budget".
  */
 import { applyChange, pairKey, usageOf, type HexContext, type Payload } from "./hex-adapter.js"
 import { brokenReference, contains, errors, keyOf, parseProposals, planChange, pairsOf, refusal, words, type Pair } from "./hex-diff.js"
+import { splice, type Piece } from "./hex-cut.js"
+import { tokens, type Suspicion } from "./hex-filter.js"
+import { rateOf } from "./hex-figures.js"
+import { filterFor, sift, type SiftConfig } from "./hex-sift.js"
 import type { Dictation, Hex } from "./hex-source.js"
-import { changeState, claim, dayOf, overBudget, pausedUntil, purge, readState, release, DAY_MS, type ClipRecord } from "./hex-store.js"
+import { billedSeconds, changeState, claim, dayOf, overBudget, pausedUntil, purge, readState, release, DAY_MS, type ClipRecord } from "./hex-store.js"
 import { recover, simulate, trial, type TrialClip } from "./hex-trial.js"
 import { newProposal, readProposals, saveProposal, type Proposal } from "./proposals.js"
 
-export interface HexConfig {
+export interface HexConfig extends SiftConfig {
   readonly mode: "supervised" | "unsupervised"
   readonly transcriber: string
   readonly minFailures: number
@@ -27,8 +32,13 @@ export interface PassDeps {
   readonly hex: Hex
   readonly now: () => number
   readonly config: HexConfig
-  /** The second transcription of one recording, with the chosen model and no prompt. Never throws. */
-  readonly second: (wav: string) => Promise<Second>
+  /** The second transcription of one recording, or of a piece of it, with the chosen model and no prompt. Never throws. */
+  readonly second: (wav: string, piece?: Piece) => Promise<Second>
+  /** Where to cut a recording for the letters `from`–`to` of its text; undefined: send it whole. Never throws. */
+  readonly piece?: (wav: string, text: string, from: number, to: number) => Piece | undefined
+  /** Hides secrets before the agent reads a doubtful text; absent: the agent reads none. */
+  readonly redact?: (text: string) => string | undefined
+  readonly random?: () => number
   /** The agent: reads the figures and word pairs and answers with JSON. undefined: it did not answer. */
   readonly ask: (prompt: string) => Promise<string | undefined>
   /** Known terms from the person's folders (key → term). */
@@ -52,8 +62,6 @@ export interface PassResult {
 /** Clips kept short on purpose: long ones loop and cut words. */
 export const MIN_CLIP_MS = 1200
 export const MAX_CLIP_MS = 30_000
-/** At least this many seconds are counted for each request (the provider bills 10 s minimum). */
-export const MIN_BILLED_SECONDS = 10
 const DEFAULT_REST_MS = 15 * 60_000
 const TRIAL_CLIPS = 40
 const MAX_PROPOSALS_PER_PASS = 3
@@ -62,6 +70,13 @@ const lexiconOf = (clips: readonly ClipRecord[]): Map<string, number> => {
   const out = new Map<string, number>()
   for (const c of clips) for (const w of words(c.hex ?? "")) out.set(w, (out.get(w) ?? 0) + 1)
   return out
+}
+
+/** The letters of a dictation that hold all its doubtful words. */
+function spanOf(text: string, doubt: Suspicion): { from: number; to: number } | undefined {
+  const list = tokens(text)
+  if (doubt.spots.length === 0) return undefined
+  return { from: list[Math.min(...doubt.spots.map((s) => s.from))]!.start, to: list[Math.max(...doubt.spots.map((s) => s.to))]!.end }
 }
 
 /** Recordings with a usable reference: what the figures and the trials are made of. */
@@ -96,9 +111,14 @@ export function renderAsk(pairs: readonly Pair[], figures: { words: number; rate
   ].join("\n")
 }
 
-const rateOf = (clips: readonly ClipRecord[]): { words: number; rate: number } => {
-  const w = clips.reduce((sum, c) => sum + (c.words ?? 0), 0)
-  return { words: w, rate: w > 0 ? clips.reduce((sum, c) => sum + (c.wrong ?? 0), 0) / w : 0 }
+/** Hex's list and the folders' names: what the filter compares by sound. Hex may not answer: the folders are enough. */
+async function filterTerms(deps: Pick<PassDeps, "hex" | "known">): Promise<string[]> {
+  const known = [...(await deps.known()).values()]
+  try {
+    return [...known, ...(await deps.hex.vocabulary()).map((e) => e.term)]
+  } catch {
+    return known
+  }
 }
 
 export async function runPass(deps: PassDeps): Promise<PassResult> {
@@ -145,9 +165,11 @@ export async function runPass(deps: PassDeps): Promise<PassResult> {
     const model = config.transcriber
     if (deps.battery() && !config.onBattery) lines.push("on battery: waiting for the charger")
     else {
+      const terms = config.filter === "all" ? [] : await filterTerms(deps)
+      lines.push(...(await sift({ dir, now, config, terms, ...(status.model ? { model: status.model } : {}), ask: deps.ask, ...(deps.redact ? { redact: deps.redact } : {}), ...(deps.random ? { random: deps.random } : {}), ...(deps.stopped ? { stopped: deps.stopped } : {}), watchDays: WATCH_DAYS })))
       let errorsInARow = 0
       const queue = Object.values(readState(dir).clips)
-        .filter((c) => c.status === "queued")
+        .filter((c) => c.status === "queued" && c.route !== undefined)
         .sort((a, b) => b.at - a.at)
         .slice(0, deps.maxClips ?? 15)
       const lexicon = lexiconOf(Object.values(readState(dir).clips))
@@ -167,13 +189,16 @@ export async function runPass(deps: PassDeps): Promise<PassResult> {
           lines.push(`${model} rests until ${new Date(until).toISOString().slice(11, 16)}`)
           break
         }
-        const billed = Math.max(MIN_BILLED_SECONDS, Math.ceil(clip.audioMs / 1000))
+        // Only the doubtful stretch when it can be cut safely; a sample is sent whole, to judge all of it.
+        const spots = clip.route === "doubt" && !clip.whole && deps.piece && clip.hex ? spanOf(clip.hex, filterFor(terms).judge(clip.hex)) : undefined
+        const piece = spots ? deps.piece!(wav, clip.hex!, spots.from, spots.to) : undefined
+        const billed = billedSeconds(piece ? piece.toMs - piece.fromMs : clip.audioMs)
         const over = overBudget(state, now(), billed, config.maxAudioMinutesPerHour, config.maxAudioMinutesPerDay)
         if (over) {
           lines.push(`${over} reached: waiting`)
           break
         }
-        const reply = await deps.second(wav)
+        const reply = await deps.second(wav, piece)
         if (reply.kind === "limit") {
           // Only this model rests; the clip stays queued and goes on later.
           changeState(dir, (s) => void (s.pauses[model] = now() + (reply.retryAfterMs ?? DEFAULT_REST_MS)))
@@ -189,19 +214,31 @@ export async function runPass(deps: PassDeps): Promise<PassResult> {
           continue
         }
         errorsInARow = 0
-        const broken = brokenReference(reply.text, clip.hex ?? "", lexicon)
+        const fitted = piece ? splice(clip.hex!, reply.text, spots!, { start: piece.fromMs === 0, end: piece.toMs >= clip.audioMs - 100 }) : { reference: reply.text, window: clip.hex ?? "" }
+        const broken = fitted ? brokenReference(reply.text, fitted.window, lexicon) : undefined
+        if (piece && (!fitted || broken)) {
+          // The piece does not fit in the dictation: it stays queued and goes whole.
+          changeState(dir, (s) => {
+            s.usage.push({ at: now(), seconds: billed })
+            Object.assign(s.clips[clip.id]!, { whole: true, seconds: billed })
+          })
+          queue.push({ ...clip, whole: true })
+          continue
+        }
+        const reference = fitted!.reference
         changeState(dir, (s) => {
           s.usage.push({ at: now(), seconds: billed })
           const c = s.clips[clip.id]!
+          c.seconds = (c.seconds ?? 0) + billed
           if (broken) {
             c.status = "broken"
             c.note = broken
             return
           }
           c.status = "done"
-          c.ref = reply.text
-          c.words = words(reply.text).length
-          c.wrong = errors(reply.text, c.hex ?? "")
+          c.ref = reference
+          c.words = words(reference).length
+          c.wrong = errors(reference, c.hex ?? "")
           const day = (s.days[dayOf(c.at)] ??= { words: 0, wrong: 0, clips: 0 })
           day.words += c.words
           day.wrong += c.wrong
@@ -214,6 +251,8 @@ export async function runPass(deps: PassDeps): Promise<PassResult> {
     // 3. What the figures say about known terms.
     const state = readState(dir)
     const clips = usable(Object.values(state.clips))
+    // Dictations that look right were not listened to again, but Hex's text of them is what a change must not break.
+    const passed = Object.values(state.clips).filter((c): c is ClipRecord & { hex: string } => c.status === "passed" && !!c.hex)
     const rejected = new Set(state.rejected)
     for (const p of readProposals(deps.proposals)) if (p.kind === "hex" && (p.status === "rejected" || p.status === "reverted")) rejected.add(String(p.payload.key))
     const pending = new Set(readProposals(deps.proposals).filter((p) => p.kind === "hex" && p.status === "pending").map((p) => String(p.payload.key)))
@@ -222,14 +261,14 @@ export async function runPass(deps: PassDeps): Promise<PassResult> {
     if (pairs.length === 0) return finish(`${compared} compared; nothing to learn yet${waiting}`)
 
     // 4. The agent proposes; code decides.
-    const figures = { ...rateOf(clips), minFailures: config.minFailures }
+    const figures = { ...rateOf(Object.values(state.clips)), minFailures: config.minFailures }
     const reply = await deps.ask(renderAsk(pairs, figures))
     const proposals = reply === undefined ? undefined : parseProposals(reply)
     if (!proposals) return finish(`${compared} compared; the agent did not answer: the candidates wait for the next pass${waiting}`)
     const known = await deps.known()
     const vocabulary = await hex.vocabulary()
     for (const e of vocabulary) if (!known.has(keyOf(e.term))) known.set(keyOf(e.term), e.term)
-    const refs = clips.map((c) => c.ref)
+    const refs = [...clips.map((c) => c.ref), ...passed.map((c) => c.hex)]
     const usage = usageOf(state, hex.texts())
     const refused: string[] = []
     let busy = false
@@ -266,9 +305,9 @@ export async function runPass(deps: PassDeps): Promise<PassResult> {
         continue
       }
       // The real trial: the recordings of this mistake, those that mention the term, then the most recent ones.
-      const byId = new Map(clips.map((c) => [c.id, c]))
+      const byId = new Map([...clips, ...passed.map((c) => ({ ...c, ref: c.hex }))].map((c) => [c.id, c]))
       const first = [...pair.clips, ...clips.filter((c) => contains(c.ref, pair.term) || contains(c.hex, pair.heard)).map((c) => c.id)]
-      const order = [...new Set([...first, ...[...clips].sort((a, b) => b.at - a.at).map((c) => c.id)])]
+      const order = [...new Set([...first, ...[...byId.values()].sort((a, b) => b.at - a.at).map((c) => c.id)])]
       const set: TrialClip[] = order
         .filter((id) => wavs.has(id) && byId.has(id))
         .slice(0, TRIAL_CLIPS)
@@ -334,14 +373,16 @@ export const WATCH_DAYS = 14
  */
 export function regressions(dir: string, now: number): string[] {
   const state = readState(dir)
-  const clips = usable(Object.values(state.clips))
+  // Those that passed count too: with the filter on, only the suspicious ones are compared and their share of errors is higher.
+  const clips = Object.values(state.clips).filter((c) => (c.status === "done" && c.words !== undefined) || c.status === "passed")
+  const compared = (list: readonly ClipRecord[]): number => list.filter((c) => c.status === "done").length
   const out: string[] = []
   for (const l of state.learned) {
     if (l.mode !== "unsupervised" || l.undoneAt || now - l.at > WATCH_DAYS * DAY_MS) continue
     const before = rateOf(clips.filter((c) => c.at < l.at))
     const after = rateOf(clips.filter((c) => c.at >= l.at))
-    const nb = clips.filter((c) => c.at < l.at).length
-    const na = clips.filter((c) => c.at >= l.at).length
+    const nb = compared(clips.filter((c) => c.at < l.at))
+    const na = compared(clips.filter((c) => c.at >= l.at))
     if (nb >= 8 && na >= 8 && after.rate > before.rate * 1.25 + 0.005) out.push(l.id)
   }
   return out

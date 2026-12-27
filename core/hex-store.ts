@@ -16,7 +16,8 @@ export const TEXT_TTL_MS = 30 * DAY_MS
 /** A pass that dies without finishing frees the lock after this long. */
 export const LOCK_MS = 30 * 60_000
 
-export type ClipStatus = "queued" | "done" | "broken" | "skipped"
+/** `asking`: doubtful, the agent has not read it yet. `passed`: it looks right and was not sent. */
+export type ClipStatus = "queued" | "asking" | "passed" | "done" | "broken" | "skipped"
 
 export interface ClipRecord {
   readonly id: string
@@ -30,6 +31,24 @@ export interface ClipRecord {
   note?: string
   words?: number
   wrong?: number
+  /** Why it goes to the transcriber: everything goes, a doubt, the random sample, or a term learned lately is in it. Absent: before 2.4.42. */
+  route?: "all" | "doubt" | "sample" | "watch"
+  /** What the local filter said: points and names of signals, never words of the dictation. */
+  score?: number
+  reasons?: string[]
+  doubtful?: boolean
+  /** Terms and speech model it was read with (a hash): another value, and it is read again. */
+  seen?: string
+  /** The doubt the agent answered (a hash), its answer, and passes without one. */
+  asked?: string
+  verdict?: "fine" | "wrong" | "none"
+  tries?: number
+  /** Its number in the random sample, drawn once. */
+  draw?: number
+  /** Seconds of audio sent for it, as billed. */
+  seconds?: number
+  /** A cut piece did not fit: send the whole recording. */
+  whole?: boolean
 }
 
 export interface Learned {
@@ -187,6 +206,10 @@ export const dayOf = (at: number): string => {
   const d = new Date(at)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
 }
+
+/** At least this many seconds are counted for each request (the provider bills 10 s minimum). */
+export const MIN_BILLED_SECONDS = 10
+export const billedSeconds = (audioMs: number): number => Math.max(MIN_BILLED_SECONDS, Math.ceil(audioMs / 1000))
 
 /** Old texts out, old numbers trimmed. */
 export function purge(state: HexState, now: number): void {

@@ -16,7 +16,7 @@ import { hexAdapter } from "./core/hex-adapter.js"
 import { createController, type Controller } from "./core/hex-control.js"
 import { knownTerms } from "./core/hex-known.js"
 import { onBattery } from "./core/hex-power.js"
-import { secondTranscriber } from "./core/hex-second.js"
+import { pieceOf, secondTranscriber } from "./core/hex-second.js"
 import { readSamples } from "./core/hex-samples.js"
 import { createHex, hexDirectory } from "./core/hex-source.js"
 import { hexTuningDirectory } from "./core/hex-store.js"
@@ -27,6 +27,7 @@ import { registerProposalAdapter } from "./core/proposal-apply.js"
 import { workbenchDirectory } from "./core/proposals.js"
 import { stateDirectory } from "./core/server-endpoint.js"
 import { serverJson } from "./core/ui-server.js"
+import { outboundRedact } from "./redact.js"
 import { TRANSCRIPTION_TIMEOUT_MS } from "./core/voice/speech.js"
 
 type HexTuningConfig = ApexConfig["hexTuning"]
@@ -71,7 +72,10 @@ export function makeController(config: () => HexTuningConfig): Controller {
     hex,
     now: Date.now,
     config,
-    second: (wav) => secondTranscriber({ model: config().transcriber, call: slow })(wav),
+    second: (wav, piece) => secondTranscriber({ model: config().transcriber, call: slow })(wav, piece),
+    piece: pieceOf,
+    // No redactor in this process: the agent gets no phrase (core/hex-check.ts).
+    redact: (text) => outboundRedact?.(text),
     ask: (text) => createAsker({ model: () => config().model, call })(text),
     known: async () => knownTerms(await folders()),
     battery: () => onBattery(),
