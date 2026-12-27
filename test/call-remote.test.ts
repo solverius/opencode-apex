@@ -7,6 +7,7 @@
  */
 import { createCallHandlers, WINDOW_GONE_MS, type SessionPort } from "../core/wb-voice-call-rpc"
 import { createRemoteBridge, commandOf } from "../core/voice-call-remote"
+import { compose } from "../core/voice-call-federation"
 import { clientSecretsUrl, credentialFor } from "../core/voice/call-credential"
 import type { CallTarget } from "../core/voice/call-config"
 import type { HelperCommand } from "../core/voice/helper-protocol"
@@ -145,6 +146,31 @@ console.log("the server's brain, driven by the app")
   check("voice.call.desktop.enabled: false refuses, so the window uses the daemon", ((await off["call.remote.start"]!({ sessionID: "s" } as never)) as Record<string, unknown>).code === "desktop-off")
   const helperOnly = await call("call.remote.start", { pump: false, lang: "en", sameMachine: true })
   check("pump: false gives only what a helper that decides by itself needs", helperOnly.ok === true && (helperOnly.helper as { context: { mode: string } }).context.mode === "session")
+}
+
+console.log("a butler of one server for a session of another")
+{
+  const seen: Array<{ origin: { sessionID: string; directory: string }; hasRemote: boolean }> = []
+  let bridgeOf: import("../core/voice-call-remote").RemoteBridge | undefined
+  const base = apexConfigSchema.parse({ voice: { enabled: true, call: { enabled: true, model: "p/m", mode: "butler" } } })
+  const handlers = createCallHandlers({
+    config: () => base.voice,
+    daemon: { async post() { throw new Error("no daemon") } },
+    session: { async prompt() { return true }, async messages() { return { data: [] } } },
+    butler: (origin, _lang, hooks) => (seen.push({ origin, hasRemote: hooks.remote !== undefined }), (bridgeOf = hooks.remote), { turn: async () => null, resume: async () => null, done() {}, asks: async () => null, close() {} }),
+    resolve: () => ({ ok: true, target: target() }),
+    fetch: (async () => new Response(JSON.stringify({ value: "ek_TEMP" }), { status: 200 })) as unknown as typeof fetch,
+    now: Date.now,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+  })
+  const started = (await handlers["call.remote.start"]!({ sessionID: "ses_7", directory: "/w", lang: "en", originServer: "http://predator:4096", servers: [{ key: "http://predator:4096", name: "predator" }] } as never)) as Record<string, unknown>
+  check("the butler's origin is the session of the other server, by its composed id, and it gets the app's bridge", started.ok === true && seen[0]?.origin.sessionID === compose("http://predator:4096", "ses_7") && seen[0]?.hasRemote === true, seen)
+  check("the other servers of the app are known to it", bridgeOf?.servers().map((x) => x.name).join() === "predator")
+  bridgeOf!.requestHandoff("local")
+  const sync = (await handlers["call.remote.sync"]!({} as never)) as { handoff?: { server: string } }
+  const again = (await handlers["call.remote.sync"]!({} as never)) as { handoff?: { server: string } }
+  check("a handoff to another butler is told to the app once", sync.handoff?.server === "local" && again.handoff === undefined)
+  await handlers["call.stop"]!({} as never)
 }
 
 console.log(`\n${passed} ✓ · ${failed} ✗`)

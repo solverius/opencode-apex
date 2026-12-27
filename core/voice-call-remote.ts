@@ -43,6 +43,8 @@ export interface SyncReply {
   readonly commands: HelperCommand[]
   readonly relays: RelayRequest[]
   readonly active: boolean
+  /** The butler asked to pass the call to the butler of another server (the app's key): said once, the app starts that call when this one ends. */
+  readonly handoff?: { readonly server: string }
 }
 
 export interface RemoteBridge {
@@ -53,6 +55,8 @@ export interface RemoteBridge {
   relayJson(server: string): (directory: string) => ServerJson
   /** The last snapshot the helper sent. */
   snapshot(): CallSnapshot | null
+  /** The butler asked to pass the call to the butler of `server`. */
+  requestHandoff(server: string): void
   /** The call is over: pending relays answer null. */
   close(): void
 }
@@ -102,6 +106,7 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
   let known: readonly RemoteServer[] = []
   let closed = false
   let seq = 0
+  let handoff: string | undefined
 
   const port: CallDaemonPort = {
     async post<T>(action: CallAction, body: Record<string, unknown>): Promise<T | null> {
@@ -135,7 +140,9 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
         waiting.get(answer.id)?.({ status: answer.status, body: answer.json })
         waiting.delete(answer.id)
       }
-      return { commands: outbox.splice(0), relays: relays.splice(0), active: !closed && latest?.phase !== "ended" }
+      const asked = handoff
+      handoff = undefined
+      return { commands: outbox.splice(0), relays: relays.splice(0), active: !closed && latest?.phase !== "ended", ...(asked !== undefined ? { handoff: { server: asked } } : {}) }
     },
     relayJson(server) {
       return (directory) => (method, path, body) =>
@@ -152,6 +159,9 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
           })
           relays.push({ id, server, method, path, directory, ...(body !== undefined ? { body } : {}) })
         })
+    },
+    requestHandoff(server) {
+      handoff = server
     },
     close() {
       closed = true

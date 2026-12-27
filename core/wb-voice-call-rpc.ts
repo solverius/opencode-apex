@@ -27,6 +27,8 @@ import { modeOf, type CallMode } from "./voice/persona.js"
 import { recentChat } from "./voice/chat.js"
 import { activeSessions, createButler, soft, lastActiveSession, liveButlerServer, type Butler, type Sent, type TurnResult } from "./voice-call-butler.js"
 import { callDaemonPort, type CallDaemonPort } from "./voice-call-client.js"
+import { compose, federate, aliasOf } from "./voice-call-federation.js"
+import { createExtras } from "./voice-call-extras.js"
 import { createRemoteBridge, type RemoteBridge, type RemoteServer, type SyncInput } from "./voice-call-remote.js"
 import { credentialFor } from "./voice/call-credential.js"
 import { callConfigOf } from "./voice/call-settings.js"
@@ -82,7 +84,7 @@ export interface CallRpcDeps {
   /** Where the running call is kept. OpenCode loads the plugin once per folder and the window may ask any of them. */
   readonly shared?: CallStore
   /** The butler (core/voice-call-butler.ts). Absent or null: requests go straight to the session. `onFixes`: words it says were mangled. */
-  readonly butler?: (origin: { sessionID: string; directory: string }, lang: string, hooks: { onFixes: (fixes: readonly { said: string; meant: string }[]) => void }) => Butler | null
+  readonly butler?: (origin: { sessionID: string; directory: string }, lang: string, hooks: { onFixes: (fixes: readonly { said: string; meant: string }[]) => void; remote?: RemoteBridge }) => Butler | null
   /** The voice as an OpenCode agent: its prompt and the tools it may run (core/voice-call-persona.ts). Absent: apex's own prompt, no OpenCode tools. */
   readonly persona?: PersonaPort
   /** The cold vocabulary of a call (core/voice-call-vocab.ts), already redacted. */
@@ -341,7 +343,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   }
 
   /** A call is going (a session id may be empty only with a butler, for a call from the shortcut). Starts the daemon's call and the pump. */
-  async function begin(sessionID: string, directory: string, lang: string, headless: boolean, chosen?: unknown, remote?: { readonly bridge: RemoteBridge; readonly helper: Record<string, unknown> }): Promise<Reply> {
+  async function begin(sessionID: string, directory: string, lang: string, headless: boolean, chosen?: unknown, remote?: { readonly bridge: RemoteBridge; readonly helper: Record<string, unknown>; readonly originServer?: string }): Promise<Reply> {
     const cfg = deps.config()?.call
     const mode = modeOf(cfg?.mode, chosen)
     // The voice as an agent, and what it hears right: found before the call starts, each with a short limit so a slow one never delays it.
@@ -364,7 +366,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     // Mode session: the voice talks to the open session and no other agent exists, so no butler and no extra session.
     call.butler =
       mode === "butler"
-        ? deps.butler?.({ sessionID, directory }, lang, { onFixes: (fixes) => void port.post("vocab", { fixes }, false) }) ?? undefined
+        ? deps.butler?.({ sessionID: remote?.originServer && sessionID !== "" ? compose(remote.originServer, sessionID) : sessionID, directory }, lang, { onFixes: (fixes) => void port.post("vocab", { fixes }, false), ...(remote ? { remote: remote.bridge } : {}) }) ?? undefined
         : undefined
     if (mode === "session") call.consent = deps.consent?.(lang) ?? undefined
     store.running = call
@@ -450,7 +452,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
      * credential the policy allows, and the context (persona, terms). With `pump: false` only that (the helper decides by itself: a session of a
      * server that has no apex); else this server's butler or session brain runs the call through `call.remote.sync`.
      */
-    "call.remote.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string; sameMachine?: boolean; pump?: boolean; servers?: RemoteServer[] } | undefined) => {
+    "call.remote.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string; sameMachine?: boolean; pump?: boolean; servers?: RemoteServer[]; originServer?: string } | undefined) => {
       if (!enabled()) return fail("off", "Voice calls are off.")
       const cfg = deps.config()!
       if (cfg.call.desktop?.enabled === false) return fail("desktop-off", "The app does not make calls here (voice.call.desktop.enabled is off).")
@@ -468,7 +470,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       if (sessionID === "" && mode !== "butler") return fail("no-session", "Open a session first.")
       const bridge = createRemoteBridge({ model: resolved.target.name })
       if (Array.isArray(input?.servers)) bridge.sync({ servers: input.servers })
-      return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode, { bridge, helper })
+      return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode, { bridge, helper, ...(typeof input?.originServer === "string" && input.originServer !== "" ? { originServer: input.originServer } : {}) })
     },
 
     /** The app reports what its helper said and takes what the server has to tell the helper (core/voice-call-remote.ts). */
@@ -589,8 +591,25 @@ export function callHandlers(config?: () => VoiceConfig | null | undefined, chan
     config: settings,
     butler: (origin, lang, hooks) => {
       // The mode of the call was settled by `begin`: a window may pick another one than the setting.
+      const own = liveButlerServer(() => settings()?.call.butler.model ?? (settings()?.call.butler.agent ? undefined : "tier:fast"), undefined, undefined, () => settings()?.call.butler.agent, forcedOnScreen)
+      const remote = hooks.remote
+      // A call the Desktop app makes: the butler also reaches the sessions of the app's other servers, and can hand the call to another butler.
+      const base = remote
+        ? federate(own, remote, { make: (json) => liveButlerServer(() => undefined, json, () => ({}), () => undefined, forcedOnScreen), crossServer: () => settings()?.call.crossServer !== false })
+        : own
+      const home = serverJson(helpersDirectory())
+      const extra = createExtras({
+        json: home,
+        sessionJson: (id) => {
+          const at = id.indexOf("~")
+          const found = remote && at > 0 ? remote.servers().find((s) => aliasOf(s.key) === id.slice(0, at)) : undefined
+          return found && remote ? { json: remote.relayJson(found.key)(""), id: id.slice(at + 1), foreign: true } : { json: home, id, foreign: false }
+        },
+        servers: () => remote?.servers() ?? [],
+        ...(remote ? { handoff: (key: string) => remote.requestHandoff(key) } : {}),
+      })
       return createButler(
-        { server: liveButlerServer(() => settings()?.call.butler.model ?? (settings()?.call.butler.agent ? undefined : "tier:fast"), undefined, undefined, () => settings()?.call.butler.agent, forcedOnScreen), now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), onFixes: hooks.onFixes, reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) },
+        { server: { ...base, extra }, now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), onFixes: hooks.onFixes, reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) },
         origin,
         lang,
       )
