@@ -904,7 +904,7 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 | `events.tools.agent` | `"build"` | string | Global | The agent whose permissions apply to tools.run calls, unless a call names another one. |
 | `events.tools.timeoutMs` | `120000` | 0… | Global | Milliseconds one tools.run call may take before it is stopped; a call can set its own. |
 | `events.sources` | `["opencode","external"]` | array | Global | Which events automations may use: opencode (OpenCode's own), external (webhooks, scripts, callbacks), plugins (other plugins', off by default). Global only. |
-| `events.bridge` | `"daemon"` | `daemon`, `process` | Global | Internal. daemon: one bridge in the daemon for every project. process: one local process per project, as before 2.4.42 (also the fallback). |
+| `events.bridge` | `"daemon"` | `daemon`, `process` | Global | daemon: one bridge for every project. process: one local process per project, less memory with three projects or fewer. |
 
 ### Permission advisor and learning (`advisor`)
 

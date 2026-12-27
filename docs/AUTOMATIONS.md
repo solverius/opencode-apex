@@ -23,7 +23,7 @@ Two settings tune it, both global only ([CONFIG.md](CONFIG.md)):
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `events.sources` | `["opencode", "external"]` | What the bridge lets through: `opencode` (OpenCode's own events and apex's), `external` (webhooks, scripts, callbacks) and `plugins` (events other plugins emit, `rpc.<plugin>.*`). A trigger that asks for a kind that is not listed fails when it is created, with an error that names this setting. Visible on the settings page. |
-| `events.bridge` | `"daemon"` | Internal. `"process"` forces the old way, one local process per project (also the fallback, see [How it runs](#how-it-runs)). |
+| `events.bridge` | `"daemon"` | `"process"`: the old way, one local process per project (also the fallback). It uses less memory on a small server: see [Which one uses less memory](#which-one-uses-less-memory). |
 
 ## Example
 
@@ -226,3 +226,15 @@ When the daemon cannot run the bridge, or `events.bridge` is `"process"`, the en
 stdio server (`mcp/apex-events.ts`), one child process per project started by OpenCode (about 27 MB each, idle without a
 connection to OpenCode until the first subscription; connections close 5 minutes after the last). It serves the same events,
 tools and views. The settings above apply to it too.
+
+### Which one uses less memory
+
+Measured on Linux: the daemon takes about 100 MB and stays up while OpenCode has any project loaded; the bridge itself adds about 3 MB
+to it. The old way takes about 27 MB for each loaded project.
+
+- **Four projects or more, or the daemon already runs** for tunnels, webhooks, the plan panel or voice: keep `"daemon"`.
+- **Up to three projects and nothing else that uses the daemon**, as on a small server: `"process"` takes less.
+- **No automation uses the `apex` server**: turn it off with `modules.automations: false`. That takes the least.
+
+A project is loaded from the first time a session of its folder is used until OpenCode unloads it, after 60 minutes without activity by
+default (`experimental.location_idle_timeout`; with `false` it stays loaded until OpenCode restarts).
