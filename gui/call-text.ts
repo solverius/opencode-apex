@@ -39,6 +39,19 @@ export const EN = {
   mic: "The microphone could not start. Is PulseAudio or PipeWire running?",
   abandoned: "The call ended because the window stopped answering.",
   lost: "The call was lost.",
+  menu: "Who to call",
+  menuHelp: "Pick who this call talks to: this session, or the butler of a server",
+  thisSession: "This session",
+  butlerOf: "Butler of",
+  confirmYes: "Call",
+  confirmNo: "Cancel",
+  helper: "The call helper could not start on this computer. It needs node or bun.",
+  unreachable: "The voice server of that server runs on its own machine (localhost): this computer cannot reach it.",
+  credential: "The voice server gave no temporary key, and the settings only allow those (voice.call.desktop.credential).",
+  lostServer: "The server stopped answering, so the call ended.",
+  desktopOff: "Calls from the app are off for that server (voice.call.desktop.enabled).",
+  sessionDone: "Session finished",
+  handoff: "Passing the call to another butler…",
 }
 
 export type CallWord = keyof typeof EN
@@ -82,6 +95,19 @@ export const ES: Record<CallWord, string> = {
   mic: "No se pudo abrir el micrófono. ¿Funciona PulseAudio o PipeWire?",
   abandoned: "La llamada terminó porque la ventana dejó de responder.",
   lost: "Se perdió la llamada.",
+  menu: "A quién llamar",
+  menuHelp: "Elige con quién habla esta llamada: esta sesión, o el mayordomo de un servidor",
+  thisSession: "Esta sesión",
+  butlerOf: "Mayordomo de",
+  confirmYes: "Llamar",
+  confirmNo: "Cancelar",
+  helper: "El ayudante de la llamada no pudo arrancar en este equipo. Necesita node o bun.",
+  unreachable: "El servidor de voz de ese servidor corre en su propia máquina (localhost): este equipo no llega a él.",
+  credential: "El servidor de voz no dio una clave temporal y los ajustes solo permiten esas (voice.call.desktop.credential).",
+  lostServer: "El servidor dejó de responder y la llamada terminó.",
+  desktopOff: "Las llamadas desde la app están apagadas para ese servidor (voice.call.desktop.enabled).",
+  sessionDone: "Sesión terminada",
+  handoff: "Pasando la llamada a otro mayordomo…",
 }
 
 /** `locale` is Desktop's id for the interface language, such as `"es"` or `"en"`. */
@@ -104,4 +130,9 @@ export const CODE_WORD: Readonly<Record<string, CallWord>> = {
   abandoned: "abandoned",
   "no-session": "noSession",
   failed: "failed",
+  helper: "helper",
+  unreachable: "unreachable",
+  credential: "credential",
+  "lost-server": "lostServer",
+  "desktop-off": "desktopOff",
 }

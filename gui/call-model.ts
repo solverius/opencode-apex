@@ -29,6 +29,11 @@ export interface CallStatus {
   mode?: "session" | "butler"
   code?: string
   error?: string
+  /** 2.4.42, from the server's settings: the app makes the call (default), asks first, greets, and lets the butler reach other servers. */
+  desktop?: boolean
+  confirm?: boolean
+  greeting?: boolean
+  crossServer?: boolean
 }
 
 export const PHASES: readonly CallPhase[] = ["connecting", "listening", "hearing", "thinking", "speaking", "ended"]
@@ -68,6 +73,10 @@ export function statusOf(out: unknown): CallStatus | null {
     ...(out.mode === "session" || out.mode === "butler" ? { mode: out.mode } : {}),
     ...(typeof out.code === "string" ? { code: out.code } : {}),
     ...(typeof out.error === "string" ? { error: out.error } : {}),
+    ...(typeof out.desktop === "boolean" ? { desktop: out.desktop } : {}),
+    ...(typeof out.confirm === "boolean" ? { confirm: out.confirm } : {}),
+    ...(typeof out.greeting === "boolean" ? { greeting: out.greeting } : {}),
+    ...(typeof out.crossServer === "boolean" ? { crossServer: out.crossServer } : {}),
   }
 }
 
