@@ -16,7 +16,8 @@
  * loop guard, cursors) and the plan and workbench tools of mcp/plan-app.ts and mcp/workbench-app.ts.
  * Per OpenCode server it keeps ONE feed connection (`GET /api/event`), open only while some project
  * has a subscription, shared by all its projects and closed after a grace without any. Callbacks come
- * from the daemon's own store, in process.
+ * from the daemon's own store, in process: each `callback.received` stream resumes from the last callback in its own
+ * cursor, so neither a restart nor the order in which the streams come back loses one.
  *
  * Cost at rest: no timers, no sockets to OpenCode. A project that connects only for the plan view
  * holds an HTTP stream (`subscriptions/listen`) and nothing else.
@@ -26,8 +27,8 @@ import { createMcpHandler, ProtocolError, Server } from "@modelcontextprotocol/s
 import { z } from "zod"
 import { runSse } from "../mcp/feed.js"
 import { createEvents, EVENT_EXTENSION, EVENT_TYPES, normalizeSources, type EventSource, type EventsServer } from "../mcp/events-core.js"
-import { lookupSessionVia, redactVia } from "../mcp/opencode-io.js"
-import { createSessionCache, type SessionCache } from "../mcp/session-location.js"
+import { lookupSessionVia, lookupTurnVia, redactVia } from "../mcp/opencode-io.js"
+import { createSessionCache, type SessionCache, type SessionLocation } from "../mcp/session-location.js"
 import { PLAN_REFRESH_TOOL, PLAN_RESOURCE_INFO, PLAN_TOOL, PLAN_TOOLS, PLAN_URI, planResource, planToolCall } from "../mcp/plan-app.js"
 import {
   WORKBENCH_REFRESH_TOOL,
@@ -47,6 +48,8 @@ const SUBSCRIPTION_ID = "io.modelcontextprotocol/subscriptionId"
 export const BRIDGE_GRACE_MS = 60_000
 /** A project with no connection and no subscription is forgotten after this long. */
 const PROJECT_TTL_MS = 10 * 60_000
+/** Events of one session that wait while OpenCode is asked where it is. */
+const SESSION_QUEUE_CAP = 500
 
 // ---------------------------------------------------------------------------
 // The bridge
@@ -55,6 +58,8 @@ const PROJECT_TTL_MS = 10 * 60_000
 export interface CallbackSource {
   subscribe(directory: string, listener: (meta: CallbackMessageMeta) => void): () => void
   since(directory: string, after: number): CallbackMessageMeta[]
+  /** The last counter given in this directory (on disk: it survives a restart). */
+  seq(directory: string): number
 }
 
 export interface BridgeOptions {
@@ -120,8 +125,6 @@ export function createBridge(options: BridgeOptions): Bridge {
   const graceMs = options.graceMs ?? BRIDGE_GRACE_MS
   const projects = new Map<string, Project>()
   const feeds = new Map<string, ServerFeed>()
-  /** Last callback `seq` delivered per project; survives the forgetting of the project (a daemon restart resets it: unread ones repeat). */
-  const callbackCursors = new Map<string, number>()
   let streamCounter = 0
   let instanceCounter = 0
   let connections = 0
@@ -133,8 +136,8 @@ export function createBridge(options: BridgeOptions): Bridge {
   class ServerFeed {
     readonly live = new Set<Project>()
     private abort: AbortController | null = null
-    private readonly queue: unknown[] = []
-    private draining = false
+    /** Events of a session whose location is being asked for, in order. */
+    private readonly waiting = new Map<string, { raw: unknown; needs: boolean }[]>()
     readonly sessions: SessionCache
 
     constructor(readonly server: string) {
@@ -156,9 +159,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       void runSse({
         connect: () => (this.server ? { url: `${this.server}/api/event`, headers: options.headersFor(this.server) } : null),
         onData: (raw) => this.ingest(raw),
-        onGap: () => {
-          for (const project of this.live) project.events.markGap()
-        },
+        onGap: () => this.gap(),
         log: (message) => log(`feed ${this.server}: ${message}`),
         signal: this.abort.signal,
       })
@@ -169,45 +170,65 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (this.live.size > 0 || !this.abort) return
       this.abort.abort()
       this.abort = null
-      this.queue.length = 0
+      this.waiting.clear()
       log(`feed ${this.server}: closed (no subscriptions)`)
     }
 
+    /**
+     * A session event the feed sends without `location` (session.execution.*, session.usage.updated) gets its location here,
+     * ONCE for every project of the server (a cache per server), and then goes to the projects as a located event: each project
+     * only keeps what is its own, or what a stream of another project asks for.
+     *
+     * In order within a session (the loop guard reads its turns in order). While OpenCode is asked where a session is, only the
+     * events of THAT session wait: a session that does not answer holds nobody else.
+     */
     private ingest(raw: unknown): void {
-      this.queue.push(raw)
-      if (!this.draining) void this.drain()
+      if (typeof raw !== "object" || raw === null) return
+      const event = raw as { type?: unknown; data?: { sessionID?: unknown }; location?: { directory?: unknown } }
+      const sessionID = typeof event.data?.sessionID === "string" ? event.data.sessionID : null
+      const needs = typeof event.type === "string" && event.type.startsWith("session.") && typeof event.location?.directory !== "string"
+      if (needs && sessionID === null) return
+      const queued = sessionID === null ? undefined : this.waiting.get(sessionID)
+      if (queued) {
+        if (queued.length < SESSION_QUEUE_CAP) queued.push({ raw, needs })
+        else {
+          log(`feed ${this.server}: too many events wait for session ${sessionID}, one is dropped`)
+          this.gap()
+        }
+        return
+      }
+      if (!needs) return this.publish(raw)
+      const known = this.sessions.peek(sessionID!)
+      if (known) return this.publishAt(raw, known.value)
+      const waiting = [{ raw, needs }]
+      this.waiting.set(sessionID!, waiting)
+      void this.sessions.resolve(sessionID!).then(
+        (location) => this.release(sessionID!, waiting, location),
+        (error) => {
+          const lost = waiting.filter((item) => item.needs).length
+          log(`feed ${this.server}: session ${sessionID} could not be located, ${lost} event(s) dropped: ${String((error as Error)?.message ?? error)}`)
+          this.release(sessionID!, waiting, null)
+        },
+      )
     }
 
-    /**
-     * In order. A session event the feed sends without `location` (session.execution.*, session.usage.updated) gets its
-     * location here, ONCE for every project of the server (a cache per server), and then goes to the projects as a located
-     * event: each project only keeps what is its own, or what a stream of another project asks for.
-     */
-    private async drain(): Promise<void> {
-      this.draining = true
-      try {
-        while (this.queue.length > 0) {
-          let raw = this.queue.shift()
-          if (typeof raw === "object" && raw !== null) {
-            const event = raw as { type?: unknown; data?: { sessionID?: unknown }; location?: { directory?: unknown } }
-            if (typeof event.type === "string" && event.type.startsWith("session.") && typeof event.location?.directory !== "string") {
-              const sessionID = event.data?.sessionID
-              if (typeof sessionID !== "string") continue
-              try {
-                const location = await this.sessions.resolve(sessionID)
-                if (!location) continue
-                raw = { ...(raw as object), location }
-              } catch (error) {
-                log(`feed ${this.server}: session ${sessionID} could not be located, its event is dropped: ${String((error as Error)?.message ?? error)}`)
-                continue
-              }
-            }
-          }
-          for (const project of [...this.live]) project.events.ingestOpenCode(raw)
-        }
-      } finally {
-        this.draining = false
-      }
+    private release(sessionID: string, waiting: readonly { raw: unknown; needs: boolean }[], location: SessionLocation | null): void {
+      // The feed was closed meanwhile: its queue is not this one any more.
+      if (this.waiting.get(sessionID) !== waiting) return
+      this.waiting.delete(sessionID)
+      for (const { raw, needs } of waiting) needs ? this.publishAt(raw, location) : this.publish(raw)
+    }
+
+    private publishAt(raw: unknown, location: SessionLocation | null): void {
+      if (location) this.publish({ ...(raw as object), location })
+    }
+
+    private publish(raw: unknown): void {
+      for (const project of [...this.live]) project.events.ingestOpenCode(raw)
+    }
+
+    private gap(): void {
+      for (const project of this.live) project.events.markGap()
     }
   }
 
@@ -230,21 +251,12 @@ export function createBridge(options: BridgeOptions): Bridge {
       }
       if (project.live) return
       project.live = true
-      // Events and callbacks that came while it was not listening were not read: the next cursor says so.
+      // Events that came while it was not listening were not read: the next cursor says so (callbacks are stored, not lost).
       if (project.everLive) project.events.markGap()
       project.everLive = true
       feedOf(project.identity.server).join(project)
-      const directory = project.identity.directory
-      const deliver = (meta: CallbackMessageMeta) => {
-        callbackCursors.set(project.key, meta.seq)
-        project.events.ingestCallback(announce(meta) as unknown as Record<string, unknown>)
-      }
-      project.offCallbacks = options.callbacks.subscribe(directory, deliver)
-      // After the subscription call returns: the new stream is registered but has not been answered yet.
-      setTimeout(() => {
-        if (!project.live) return
-        for (const meta of options.callbacks.since(directory, callbackCursors.get(project.key) ?? 0)) deliver(meta)
-      }, 0)
+      // Live ones only: what came before is asked for by each callback stream when it opens (openCallbacks).
+      project.offCallbacks = options.callbacks.subscribe(project.identity.directory, (meta) => project.events.ingestCallback(announce(meta)))
       return
     }
     if (!project.live || project.graceTimer) return
@@ -304,8 +316,14 @@ export function createBridge(options: BridgeOptions): Bridge {
       sources,
       log: (message) => log(`${identity.directory}: ${message}`),
       redact: (events) => redactVia({ baseUrl: identity.server, directory: identity.directory, headers: options.headersFor(identity.server), events }),
-      // For the check of a stream that names a session of another project; located events arrive with their location (ServerFeed.drain).
+      // For the check of a stream that names a session of another project; located events arrive with their location (ServerFeed.ingest).
       lookupSession: (sessionID) => feedOf(identity.server).sessions.resolve(sessionID),
+      lookupTurn: (sessionID) => lookupTurnVia({ baseUrl: identity.server, sessionID, headers: options.headersFor(identity.server) }),
+      openCallbacks: (after) => {
+        // A cursor ahead of the store is from a store that is gone: everything unread, again.
+        const from = after > options.callbacks.seq(identity.directory) ? 0 : after
+        return { after: from, items: options.callbacks.since(identity.directory, from).map(announce) }
+      },
       onStreamsChanged: (count) => streamsChanged(project, count),
       // Every message goes to the HTTP stream that opened the subscription it names.
       send: (message) => {

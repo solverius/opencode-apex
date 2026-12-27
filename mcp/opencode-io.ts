@@ -6,6 +6,7 @@
 
 import { rpcUrl } from "../core/server-endpoint.js"
 import type { RedactAnswer, RedactRequest } from "./events-core.js"
+import { isAutomationMessage } from "./events-core.js"
 import { locationFromSessionBody, type SessionLocation } from "./session-location.js"
 
 export async function redactVia(input: {
@@ -48,4 +49,26 @@ export async function lookupSessionVia(input: {
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`session lookup HTTP ${response.status}`)
   return locationFromSessionBody(await response.json())
+}
+
+/** Messages read to find the user message that opened the turn: a turn with more steps than this stays unknown. */
+const TURN_MESSAGES = 100
+
+/** Who opened the last turn of a session: its last user message (`GET /api/session/:id/message`, newest first). null when it is not among them. */
+export async function lookupTurnVia(input: {
+  readonly baseUrl: string
+  readonly sessionID: string
+  readonly headers: Record<string, string>
+  readonly fetch?: typeof fetch
+}): Promise<"automation" | "user" | null> {
+  if (!input.baseUrl) throw new Error("no OpenCode server URL")
+  const response = await (input.fetch ?? fetch)(`${input.baseUrl}/api/session/${encodeURIComponent(input.sessionID)}/message?order=desc&limit=${TURN_MESSAGES}`, {
+    headers: input.headers,
+    signal: AbortSignal.timeout(3_000),
+  })
+  if (!response.ok) throw new Error(`message list HTTP ${response.status}`)
+  const body = (await response.json()) as { data?: unknown }
+  const list = Array.isArray(body.data) ? (body.data as Record<string, unknown>[]) : []
+  const opener = list.find((message) => message?.type === "user")
+  return opener ? (isAutomationMessage(opener) ? "automation" : "user") : null
 }

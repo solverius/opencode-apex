@@ -53,7 +53,7 @@ There is one switch (`modules.automations`) and no tuning keys. The limits below
 | --- | --- | --- |
 | `opencode.event` | `type` (required; exact name or glob), `sessionID` (optional; required for session globs, or `match.sessionID`), `project` (a folder or `"*"`), `match`, `includeAutomationTurns` (boolean, default false) | `{ type, data, project?, dropped?, truncated? }` (redacted) |
 | `apex.event` | `source`, `type` (both optional, exact) | `{ id, source, type?, payload, receivedAt, truncated? }`. `payload` is untrusted |
-| `callback.received` | `callback` (id or name) | `{ callback, name?, messageID, method, size, receivedAt, dropped? }`. Reference only: read the body with `apex_callback_read` |
+| `callback.received` | `callback` (id or name) | `{ callback, name?, messageID, method, size, receivedAt }`. Reference only: read the body with `apex_callback_read` |
 | `credentials.changed` | `action`, `name` | `{ action, name }` (public metadata only) |
 
 `opencode.event` data is `{ type, data }`: `type` is the OpenCode event name, and `data` is that event's own `data` object. It keeps
@@ -141,7 +141,8 @@ OpenCode has no `session.idle` event. Two events mark the end of a reply:
 - a glob never matches `*.delta`, `session.tool.progress` or `pty.*`: name those exactly if you need them;
 - a bare `*` is refused;
 - a glob that can match session events (`session.*`, `*.idle`) requires `sessionID`;
-- each stream takes at most about 1 event per second (burst 10). The rest is counted, and the next delivered event carries `dropped: n`;
+- each stream takes at most about 1 event per second (burst 10). The rest is counted, and the next delivered event carries `dropped: n`
+  (`callback.received` drops nothing: the rest waits its turn);
 - events of other directories and workspaces are never delivered.
 
 **Self-trigger guard.** An automation's action runs a turn in a session, and that turn emits events of the same session. Without a
@@ -154,9 +155,12 @@ guard, an automation watching its own session would fire forever. So:
 
 To chain on purpose, pass `includeAutomationTurns: true` on the trigger.
 
+If apex did not see the turn start (the daemon came back in the middle of it), it asks OpenCode which message opened the turn. When
+OpenCode cannot tell, the event is delivered: at most one extra run, never a lost event.
+
 **Location rule.** An event is for this project when its `location.directory` equals the project directory and it has no workspace.
 Session events without `location` are located with `GET /api/session/:id` (cached per process: 2000 entries, 10 minutes). If the
-lookup fails, the event is dropped. Other events without location pass only from `credential.*`, `integration.updated` and
+lookup fails, the event is dropped and the log says so; the events of other sessions and projects do not wait for it. Other events without location pass only from `credential.*`, `integration.updated` and
 `provider.updated`. The bridge is not added when the project runs in a workspace.
 
 **Privacy.** Before anything reaches an automation, apex removes, per event type:
@@ -169,8 +173,9 @@ lookup fails, the event is dropped. Other events without location pass only from
 The rest passes through the redaction engine. Each string is capped at 2 KB (`truncated: true`) and each event at 16 KB. When the
 redaction module is off, events are not delivered.
 
-**Callbacks.** Callback messages stay until read, for 7 days. A stream replays unread ones when it opens. Callback bodies are
-untrusted: they arrive labelled as data.
+**Callbacks.** Callback messages stay until read, for 7 days. A new `callback.received` automation first gets the ones that are
+unread. They are never dropped: past the rate limit they wait and arrive one per second, in order. Callback bodies are untrusted: they
+arrive labelled as data.
 
 **Handshakes.** apex answers every accepted request with a fixed 200. Services that need the challenge echoed (Slack
 `url_verification`, Meta/WhatsApp `hub.challenge`) need an intermediary in front, such as n8n or a small relay that echoes the
@@ -215,10 +220,12 @@ from the last cursor it saw, asking for at most the last hour. A server that nev
 | The daemon cannot start, or runs without the bridge, for two checks in a row | The project falls back to the old stdio process (one per project) and apex says so once | Events during the checks |
 | `events.bridge: "process"` | The old stdio process from the start, no daemon needed for events | — |
 
-A callback is stored by the daemon until it is read (7 days); when a subscription opens, the ones after the last delivered are sent
-again, so after a daemon restart a callback may arrive twice, never zero times. Webhooks and `events.ingest` are unchanged.
-Events are not buffered anywhere else: an event OpenCode emitted while no subscription was open is not replayed, and the first event
-after a gap says `truncated: true`.
+A callback is stored by the daemon until it is read (7 days). Each `callback.received` automation remembers, in its own cursor, the
+last callback it was sent, and gets the unread ones after it when it opens again, whatever restarted and whichever automation comes
+back first. So a callback may arrive twice (after an update from 2.4.41, or if the daemon's folder was deleted), never zero times
+while it is unread. A repeated one has the same event `id` (the `messageID`), and OpenCode skips the ids among the last 100 it saw.
+Webhooks and `events.ingest` are unchanged. Events are not buffered anywhere else: an event OpenCode emitted while no subscription
+was open is not replayed, and the first event each automation gets after a gap says `truncated: true`.
 
 ### Fallback: one process per project
 
