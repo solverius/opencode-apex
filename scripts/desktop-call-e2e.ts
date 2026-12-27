@@ -314,7 +314,7 @@ async function main() {
     const callA = createDesktopCall(host, { changed() {}, handoff() {} })
     const startedA = await callA.start({ dest: destA, lang: "es", greeting: greetingLine("es", destA), crossServer: true })
     check("la llamada arranca", startedA.ok, startedA)
-    check("el servidor de voz recibió una clave TEMPORAL (la real nunca salió de A)", authHeaders.includes("Bearer ek_E2E_TEMP") && !authHeaders.includes("Bearer REAL-VOICE-KEY"), authHeaders)
+    check("el servidor de voz recibió una clave TEMPORAL (la real nunca salió de A)", (await until(() => authHeaders.includes("Bearer ek_E2E_TEMP"))) && !authHeaders.includes("Bearer REAL-VOICE-KEY"), authHeaders)
     check("ninguna credencial en los argumentos del proceso del ayudante", cmdlines.every((c) => !c.includes("ek_E2E") && !c.includes("REAL-VOICE-KEY")), cmdlines)
     check("el saludo, con sus palabras exactas", await until(() => voiceSaid("Aló, sesión de Mi PC, dime."), 8000), received.filter((m) => m.type !== "input_audio_buffer.append").map((m) => JSON.stringify(m).slice(0, 160)))
     voiceSocket!.send(JSON.stringify({ type: "response.created" }))
