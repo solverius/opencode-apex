@@ -24,6 +24,9 @@ import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import { RPC_ID } from "./cred-types"
 import {
+  autonomyLines,
+  autonomyOptions,
+  autonomyViewOf,
   badgeText,
   editKindOf,
   errorOf,
@@ -31,6 +34,7 @@ import {
   groupViews,
   helpOf,
   isChanged,
+  isWritten,
   isRetired,
   isRetryable,
   isRpcUnavailable,
@@ -52,6 +56,7 @@ import {
   valueText,
   VOICE_MODEL_KEYS,
   word,
+  type AutonomyView,
   type DeprecatedFiles,
   type EntryChange,
   type ExplainView,
@@ -131,6 +136,7 @@ export function attachSettings(ctx: WindowCtx): void {
   let deprecated: DeprecatedFiles | undefined
   let version = ""
   let explain: ExplainView | undefined
+  let autonomy: AutonomyView | undefined
   let notice: string | undefined
   let review: Review | undefined
   let busy = false
@@ -190,6 +196,7 @@ export function attachSettings(ctx: WindowCtx): void {
       target = isObj(reply.target) ? (reply.target as typeof target) : {}
       deprecated = isObj(reply.deprecated) ? (reply.deprecated as unknown as DeprecatedFiles) : undefined
       version = str(reply.version) ?? version
+      autonomy = autonomyViewOf(reply)
     }
     loaded = true
     touch()
@@ -467,7 +474,7 @@ export function attachSettings(ctx: WindowCtx): void {
 
   const WEAK = Object.freeze({ size: 12, color: "text-weak" as const })
 
-  function card(children: Node[]): Node {
+  function card(children: (Node | null)[]): Node {
     return ui.frame({ direction: "col", w: "full", px: 14, py: 12, gap: 10, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10 }, children)
   }
 
@@ -495,7 +502,9 @@ export function attachSettings(ctx: WindowCtx): void {
     const now = staged()
     const dirty = new Set(now.changes.map((change) => change.path))
     const views = groupViews(rows, { onlyChanged, locale: locale() })
-    children.push(overviewCard(now.changes.length > 0, views.find((view) => view.id === "overview")?.common ?? [], dirty))
+    children.push(overviewCard(now.changes.length > 0, (views.find((view) => view.id === "overview")?.common ?? []).filter((row) => row.path !== "autonomy"), dirty))
+    const autonomyRow = rows.find((row) => row.path === "autonomy")
+    if (autonomyRow && autonomy) children.push(autonomyCard(autonomyRow, autonomy, dirty.has("autonomy")))
     if (review) children.push(reviewCard(review))
     if (notice) children.push(ui.text(notice, WEAK))
     if (now.changes.length > 0) children.push(applyBar(now.changes.length, now.invalid.size))
@@ -574,6 +583,30 @@ export function attachSettings(ctx: WindowCtx): void {
     }
     void dirtyAny
     return card(parts)
+  }
+
+  /** The general autonomy level, and what each function does now with it: value, where it comes from, and why (docs/AUTONOMY.md). */
+  function autonomyCard(row: SettingRow, view: AutonomyView, edited: boolean): Node {
+    const access = readOnlyOf(row, scope)
+    const chosen = picks.has(row.path) ? picks.get(row.path) : row.value
+    const options = autonomyOptions(locale())
+    return card([
+      ui.row({ gap: 10, align: "center", wrap: true }, [
+        ui.col({ gap: 2, grow: 1, shrink: true }, [ui.text(say("autonomyTitle"), { size: 14, weight: "semibold" }), ui.text(say("autonomyIntro"), { ...WEAK, wrap: true })]),
+        edited ? ui.button({ text: say("undo"), variant: "ghost", size: "small", onPress: () => undo(row) }) : null,
+        access.readOnly
+          ? ui.text(options.find((option) => option.value === String(row.value ?? ""))?.label ?? "", WEAK)
+          : ui.select({ key: row.path, value: String(chosen ?? ""), label: titleOf(row.path, locale()), options, onChange: (event) => pick(row, event.value ? event.value : null) }),
+      ]),
+      access.readOnly && row.sensitive && scope === "project" ? ui.text(say("sensitiveGlobal"), WEAK) : null,
+      ...autonomyLines(view, locale()).map((line) =>
+        ui.row({ key: `autonomy-${line.path}`, w: "full", gap: 10, align: "center", wrap: true, help: line.reason }, [
+          ui.text(line.title, { size: 13, grow: 1, truncate: true, color: line.on ? undefined : "text-weak" }),
+          ui.text(line.value, { size: 12, mono: true, color: line.on ? undefined : "text-weak" }),
+          ui.text(line.note, { size: 11, color: "text-weaker", wrap: true }),
+        ]),
+      ),
+    ])
   }
 
   /** One module: its switch, its name and its state (on or off, and whether that is the default). */
@@ -661,7 +694,7 @@ export function attachSettings(ctx: WindowCtx): void {
   /** The row's control: a switch or select, a field for a short value, or its value and a button that opens the edit area. */
   function control(row: SettingRow, kind: ReturnType<typeof fieldKindOf>, edited: boolean): Node {
     const reset = (): Node | null =>
-      edited || !isChanged(row) || row.origin === "default"
+      edited || !isChanged(row) || !isWritten(row)
         ? edited
           ? ui.button({ text: say("undo"), variant: "ghost", size: "small", onPress: () => undo(row) })
           : null

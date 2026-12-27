@@ -77,13 +77,20 @@ export function groupSettings<T extends Pick<SettingRow, "path">>(rows: readonly
 }
 
 /** True when a row's value differs from its default. A secret counts when it holds a reference or a literal. */
-export function isChanged(row: Pick<SettingRow, "value" | "default" | "secret">): boolean {
+export function isChanged(row: Pick<SettingRow, "value" | "default" | "secret"> & { readonly origin?: string }): boolean {
+  // Filled in by the general `autonomy`: the person did not change this key.
+  if (row.origin === "autonomy") return false
   if (row.secret) return secretSummary(row.value) !== "not set"
   return !sameJson(row.value ?? null, row.default ?? null)
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/** True when some file holds the key: not its default and not filled in by `autonomy`. */
+export function isWritten(row: Pick<SettingRow, "origin">): boolean {
+  return row.origin !== undefined && row.origin !== "default" && row.origin !== "autonomy"
 }
 
 /** What a module switch shows: its effective state and whether that is the default (the key is not set). */
@@ -184,6 +191,7 @@ export interface Badge {
 
 const BADGES: Record<string, Badge> = {
   default: { label: "default", tone: "default" },
+  autonomy: { label: "autonomy", tone: "default" },
   "opencode.json (global)": { label: "global", tone: "global" },
   "project opencode.json": { label: "project", tone: "project" },
   "repository .opencode/apex.jsonc": { label: "repository", tone: "project" },
@@ -763,6 +771,7 @@ export function valueText(row: Pick<SettingRow, "path" | "type" | "value" | "def
 export function badgeText(origin: string | undefined, locale: Locale): string {
   const keys: Record<string, Word> = {
     default: "badgeDefault",
+    autonomy: "badgeAutonomy",
     "opencode.json (global)": "badgeGlobal",
     "project opencode.json": "badgeProject",
     "repository .opencode/apex.jsonc": "badgeRepo",
@@ -814,7 +823,7 @@ export function stagedChanges(
 ): Staged {
   const changes: Staged["changes"] = []
   const invalid = new Map<string, string>()
-  const same = (row: SettingRow, value: unknown): boolean => (value === null ? row.origin === "default" || row.origin === undefined : !row.secret && sameJson(value, row.value ?? row.default))
+  const same = (row: SettingRow, value: unknown): boolean => (value === null ? !isWritten(row) : !row.secret && sameJson(value, row.value ?? row.default))
   for (const row of rows) {
     if (picks.has(row.path)) {
       const value = picks.get(row.path)
@@ -830,6 +839,52 @@ export function stagedChanges(
   }
   for (const entry of entries.values()) changes.push({ path: entry.path, key: [...entry.key], value: entry.value })
   return { changes, invalid }
+}
+
+/** The `autonomy` part of a settings.get reply (core/settings.ts): the general level and what each function does now. */
+export interface AutonomyView {
+  readonly level: string | null
+  readonly functions: readonly {
+    readonly path: string
+    readonly value: string
+    readonly source: "own" | "general" | "default"
+    readonly origin: string
+    readonly on: boolean
+    readonly needsOwnKey?: string
+    readonly reason: { readonly en: string; readonly es: string }
+  }[]
+}
+
+/** The reply's autonomy part, or undefined when the server is older or answered something else. */
+export function autonomyViewOf(reply: unknown): AutonomyView | undefined {
+  const view = (reply as { autonomy?: unknown } | null | undefined)?.autonomy as AutonomyView | undefined
+  return view && typeof view === "object" && Array.isArray(view.functions) ? view : undefined
+}
+
+/** The choices of the general level, in words. The first one leaves it unset. */
+export function autonomyOptions(locale: Locale): { value: string; label: string }[] {
+  return [
+    { value: "", label: word(locale, "autonomyUnset") },
+    { value: "manual", label: word(locale, "autonomyManual") },
+    { value: "supervised", label: word(locale, "autonomySupervised") },
+    { value: "unattended", label: word(locale, "autonomyUnattended") },
+  ]
+}
+
+/** One line per function: its title, its value in force, where that comes from, and why the general level gives it. */
+export function autonomyLines(view: AutonomyView, locale: Locale): { path: string; title: string; value: string; note: string; reason: string; on: boolean }[] {
+  return view.functions.map((item) => ({
+    path: item.path,
+    title: titleOf(item.path, locale),
+    value: item.value,
+    note: [
+      item.source === "own" ? word(locale, "autonomyOwn", { where: badgeText(item.origin, locale) }) : word(locale, item.source === "general" ? "autonomyGeneral" : "autonomyDefault"),
+      item.needsOwnKey ? word(locale, "autonomyNeedsOwn", { v: item.needsOwnKey }) : "",
+      item.on ? "" : word(locale, "autonomyInactive"),
+    ].filter((part) => part !== "").join(" · "),
+    reason: item.reason[locale],
+    on: item.on,
+  }))
 }
 
 export interface OverviewWarning {

@@ -197,7 +197,7 @@ async function requestApproval(ctx: Plugin.Context, sessionID: string, formsOn: 
 export async function requestTourConfig(
   ctx: Plugin.Context,
   sessionID: string,
-  input: { formsOn: boolean; modules: Record<string, boolean>; decisive: boolean },
+  input: { formsOn: boolean; modules: Record<string, boolean>; decisive: boolean; autonomy?: string },
 ): Promise<string> {
   if (!input.formsOn) return "[apex · tour] Forms are off (ui.forms: false). Explain the setup in text; show the config diff and wait for approval."
   const directory = ctx.location?.directory ?? process.cwd()
@@ -205,7 +205,7 @@ export async function requestTourConfig(
   const open = pendingForms(parcelOf(readRecord(rootID).ui)).filter((form) => form.kind === TOUR_CONFIG_KIND)
   if (open.length > 0) return `[apex · tour] Setup form ${open[0]?.formID} is still unanswered. Answer or cancel it in the UI.`
 
-  const formID = await createForm(serverJson(directory), rootID, tourConfigDraft(input.modules, input.decisive))
+  const formID = await createForm(serverJson(directory), rootID, tourConfigDraft(input.modules, input.decisive, input.autonomy))
   if (!formID) return "[apex · tour] Could not open the form (OpenCode server unreachable?). Continue in text."
 
   const form: PendingForm = {
@@ -219,7 +219,7 @@ export async function requestTourConfig(
     offered: Object.keys(input.modules),
   }
   commitRecord(rootID, (current) => ({ ...current, ui: addForm(parcelOf(current.ui), form) }))
-  return "[apex · tour] Opened the setup form (modules on, advisor mode). Nothing is applied until they answer; then show the diff and wait for approval."
+  return "[apex · tour] Opened the setup form (modules on, advisor mode, autonomy). Nothing is applied until they answer; then show the diff and wait for approval."
 }
 
 /** Two texts for one result: `person` (sayHidden) and `model` (synthetic). */

@@ -16,6 +16,7 @@ import type { Scope } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
 import { dirname } from "node:path"
 import { readStats, statsFile, statsReport } from "./core/tour-stats.js"
+import type { AutonomyState } from "./core/module-state.js"
 import { requestTourConfig } from "./ui.js"
 import { pluginLog } from "./core/plugin-log.js"
 import { commandArgument } from "./core/command-args.js"
@@ -57,7 +58,7 @@ export interface TourDeps {
    * 2.4.42: the live view, read at each call (a module can fail after load). With it, `apex_stats` reports `modules` from the effective
    * values, adds `features` and `failed`, and the setup form offers only modules whose switch does what it says (effective = configured).
    */
-  live?: () => { modules: Record<string, { effective: boolean; configured: boolean }>; features: readonly { name: string; on: boolean; mode?: string }[]; failed: readonly string[] }
+  live?: () => { modules: Record<string, { effective: boolean; configured: boolean }>; features: readonly { name: string; on: boolean; mode?: string }[]; failed: readonly string[]; autonomy?: AutonomyState }
   /** `ui.forms`: con false, el paso 8 se explica en texto (apex_tour_config no abre formulario). */
   forms?: boolean
   /** `advisor.decisive`: valor actual, marcado por defecto en el formulario del paso 8. */
@@ -84,7 +85,7 @@ export function register(
       editor.add({
         name: "apex_stats",
         description:
-          "Read-only: apex figures on this machine (per module, days, version), modules and features on/off (names and states only). Use in the tour and for `/advisor-stats`.",
+          "Read-only: apex figures on this machine (per module, days, version), modules and features on/off, autonomy level of each function (names and states only). Use in the tour and for `/advisor-stats`.",
         input: { type: "object", properties: {}, additionalProperties: false },
         output: {
           type: "object",
@@ -93,6 +94,7 @@ export function register(
             modules: { type: "object" },
             features: { type: "object" },
             failed: { type: "array", items: { type: "string" } },
+            autonomy: { type: "object" },
             since: { type: "string" },
             totals: { type: "object" },
             gauges: { type: "object" },
@@ -108,7 +110,7 @@ export function register(
               version: deps.version,
               modules: live ? Object.fromEntries(Object.entries(live.modules).map(([name, state]) => [name, state.effective])) : deps.modules,
               stats: readStats(statsFile()),
-              ...(live ? { features: live.features, failed: live.failed } : {}),
+              ...(live ? { features: live.features, failed: live.failed, ...(live.autonomy ? { autonomy: live.autonomy } : {}) } : {}),
             })
             // La config de demos viaja aquí para que el guion sepa si puede ofrecer cada demo.
             return { output: { ...report, demos: { webhook: demos.webhook, cred: demos.cred } } }
@@ -218,7 +220,7 @@ export function register(
         editor.add({
           name: "apex_tour_config",
           description:
-            "Tour step config: opens apex setup form (modules on/off, advisor decisive or annotate). Applies nothing; change needs approval.",
+            "Tour step config: opens apex setup form (modules on/off, advisor decisive or annotate, autonomy level). Applies nothing; change needs approval.",
           input: { type: "object", properties: {}, additionalProperties: false },
           output: {
             type: "object",
@@ -237,6 +239,7 @@ export function register(
                   return Object.fromEntries(Object.entries(live.modules).filter(([, state]) => state.effective === state.configured).map(([name, state]) => [name, state.effective]))
                 })(),
                 decisive: deps.decisive ?? true,
+                autonomy: deps.live?.().autonomy?.level,
               })
               return { output: { text } }
             }),

@@ -4,10 +4,12 @@
  *    depends on is off, off when it failed to load) next to the configured one.
  *  - `featureStates`: the functions that are switched on by their own key and not by `modules.*` (voice, workbench, stuck watcher,
  *    learning, swarm and plan options, shell, secrets, host flags), already accounting for their parent module.
+ *  - `autonomyState`: the general `autonomy` level and, per function, the value in force and where it comes from (docs/AUTONOMY.md).
  * Names and states only: never a value, a path or a secret. test/module-state.test.ts fails when the schema gets a module that is not here.
  */
 
-import { IDLE_COMPACT_MODULE_DEFAULT } from "./config.js"
+import { IDLE_COMPACT_MODULE_DEFAULT, type ApexConfig } from "./config.js"
+import { autonomyActive, type AutonomyFunction, type AutonomySource } from "./autonomy.js"
 
 /** Default of every `modules.*` key (index.ts is the other place that holds them; the test `defaults` compares both). */
 export const MODULE_DEFAULTS = {
@@ -63,6 +65,13 @@ export interface FeatureState {
   readonly on: boolean
   /** The mode, when the function has one (`shadow`, `supervised`…). */
   readonly mode?: string
+}
+
+export interface AutonomyState {
+  /** The general level, or `unset`: then each function has its own default. */
+  readonly level: string
+  /** By key: the value in force, its source, whether the function runs, and the value that needs the function's own key. */
+  readonly functions: Readonly<Record<string, { readonly value: string; readonly from: AutonomySource; readonly on: boolean; readonly needsOwnKey?: string }>>
 }
 
 type Cfg = Record<string, any>
@@ -135,4 +144,15 @@ export function featureStates(config: Cfg, modules: Record<string, boolean>): Fe
   const flags = String(config.hostFlags?.mode ?? "off")
   add("hostFlags", flags !== "off", flags)
   return list
+}
+
+/** `config` is the one in force (after core/autonomy.ts `withAutonomy`), `functions` what that call returned. */
+export function autonomyState(config: ApexConfig, functions: readonly AutonomyFunction[]): AutonomyState {
+  const active = autonomyActive(config)
+  return {
+    level: config.autonomy ?? "unset",
+    functions: Object.fromEntries(
+      functions.map((item) => [item.path, { value: item.value, from: item.source, on: active[item.path] === true, ...(item.needsOwnKey ? { needsOwnKey: item.needsOwnKey } : {}) }]),
+    ),
+  }
 }

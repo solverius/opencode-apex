@@ -10,7 +10,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { stateDirectory } from "./server-endpoint.js"
 import { withFileLock } from "./registry.js"
-import { CAUTIOUS_FEATURES } from "./module-state.js"
+import { CAUTIOUS_FEATURES, type AutonomyState } from "./module-state.js"
 
 /** Días de contadores que se conservan; lo anterior se poda al escribir. */
 export const KEEP_DAYS = 120
@@ -305,6 +305,8 @@ export interface StatsReport {
   features?: { on: string[]; off: string[]; modes: Record<string, string>; optional: Record<string, string> }
   /** 2.4.42: modules that turned themselves off while loading (not counted as on). */
   failed?: string[]
+  /** 2.4.42: the general autonomy level and, per function, the value in force and where it comes from (docs/AUTONOMY.md). */
+  autonomy?: AutonomyState
 }
 
 /** Informe para `apex_stats` y para el paso 1 del tour. Sin contenido, solo números. */
@@ -314,6 +316,7 @@ export function statsReport(input: {
   stats: StatsFile
   features?: readonly { name: string; on: boolean; mode?: string }[]
   failed?: readonly string[]
+  autonomy?: AutonomyState
 }): StatsReport {
   const on = Object.entries(input.modules).filter(([, enabled]) => enabled).map(([name]) => name)
   const off = Object.entries(input.modules).filter(([, enabled]) => !enabled).map(([name]) => name)
@@ -347,6 +350,7 @@ export function statsReport(input: {
     gauges: input.stats.gauges,
     rendered,
     ...(features ? { features } : {}),
+    ...(input.autonomy ? { autonomy: input.autonomy } : {}),
     ...(input.failed && input.failed.length > 0 ? { failed: [...input.failed] } : {}),
   }
 }

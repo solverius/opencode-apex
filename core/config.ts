@@ -12,6 +12,7 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from "jsonc
 import { dirname, join, resolve } from "node:path"
 import { createHash } from "node:crypto"
 import { signatureOf } from "./loaded-config.js"
+import { AUTONOMY_LEVELS, type AutonomyLevel } from "./autonomy-table.js"
 import { APEX_LAYER_FILE, configLeaves, isProjectless, personalProjectFile, repoConfigHash } from "./project-config.js"
 
 // ============================================================================
@@ -179,6 +180,8 @@ export interface AdvisorConfig {
 }
 
 export interface ApexConfig {
+  /** How much apex does on its own, for every function whose own key is not written (core/autonomy.ts). Unset: each function's own default. */
+  autonomy?: AutonomyLevel
   redact: RedactConfig
   cred: CredConfig
   extras: ExtrasConfig
@@ -1186,6 +1189,8 @@ const voiceConfigSchema = z.object({
 
 
 export const apexConfigSchema = z.object({
+  // One level for every function that acts on its own (core/autonomy-table.ts, docs/AUTONOMY.md). Unset: nothing changes. Global or personal only.
+  autonomy: z.enum(AUTONOMY_LEVELS).optional(),
   redact: redactConfigSchema.default(() => ({ mode: "strict" as const, patterns: [], bundles: [...DEFAULT_BUNDLES], minConfidence: "medium" as const, allowlist: [], prefix: "[SECRET:", suffix: "]", key: "", restore: { toolInput: true }, source: { enabled: false, incremental: true } })),
   cred: credConfigSchema.default(() => credConfigSchema.parse({})),
   extras: extrasConfigSchema.default(() => extrasConfigSchema.parse({})),
@@ -1629,6 +1634,8 @@ export function isSensitiveConfigPath(path: string): boolean {
 export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   // Repository trust (2.4.15): only the person decides whether a repository's apex settings count.
   "projectConfig",
+  // How much apex does on its own (docs/AUTONOMY.md): a repository must never raise it.
+  "autonomy",
   // Module switches
   "modules.redact",
   "modules.cred",

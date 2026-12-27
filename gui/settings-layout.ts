@@ -45,6 +45,8 @@ const PLACE: readonly (readonly [string, GroupId])[] = [
   ["modules.hexTuning", "voice"],
   ["browser.", "advanced"],
   ["usage.", "advanced"],
+  // Not a module chip: the page draws it in its own card, above the groups.
+  ["autonomy", "overview"],
   ["modules.", "overview"],
   // Model keys of the helper agents and their prompts.
   ["advisor.model", "agents"],
