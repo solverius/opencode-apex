@@ -85,6 +85,8 @@ export interface PlanInput {
   readonly state: HostFlagsState
   readonly modules: Modules
   readonly usesBifrost?: boolean
+  /** Where apex's memory lives (2.4.42): decides what a `home_memory` the person turned on means. */
+  readonly memoryStore?: "apex" | "opencode"
   readonly rules?: readonly HostFlagRule[]
 }
 
@@ -173,7 +175,10 @@ export function planHostFlags(input: PlanInput): Plan {
       continue
     }
     if (current !== undefined && !mine) {
-      stop(current === rule.value ? "yours-same" : "yours-differs", "you")
+      // 2.4.42: `home_memory` on by the person's choice. With the store in OpenCode's folder both would write and inject the same files:
+      // apex steps back (no automatic writing, no recall injection) while the flag is on, and says so.
+      const stepsBack = rule.name === "home_memory" && current === true && input.memoryStore === "opencode"
+      stop(current === rule.value ? "yours-same" : "yours-differs", "you", stepsBack ? "memory store is opencode: apex steps back (no automatic writing, no recall) while this is on" : undefined)
       continue
     }
     if (mine) {
@@ -303,6 +308,7 @@ export interface HostFlagsDeps {
   /** True while a session works: an automatic write waits. */
   readonly busy?: () => boolean
   readonly usesBifrost?: () => boolean
+  readonly memoryStore?: () => "apex" | "opencode"
 }
 
 export interface ApplyResult {
@@ -389,6 +395,7 @@ export function createHostFlags(deps: HostFlagsDeps) {
       state,
       modules: deps.modules(),
       usesBifrost: deps.usesBifrost?.() ?? false,
+      ...(deps.memoryStore ? { memoryStore: deps.memoryStore() } : {}),
     }
   }
 

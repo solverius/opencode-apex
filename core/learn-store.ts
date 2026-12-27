@@ -20,6 +20,7 @@ import { stateDirectory } from "./server-endpoint.js"
 import { parseSkillFile, type PackagedSkill } from "./skills.js"
 import { isLearnedSkillId, type Confidence, type ProposalType, type WriteSource } from "./learn-proposals.js"
 import { mtimeMs, withWikiLock } from "./wiki.js"
+import { assertWritable, forwardPath } from "./memory-home.js"
 
 export type ProposalStatus = "queued" | "staged" | "approved" | "rejected" | "applied" | "delegated" | "discarded"
 
@@ -171,7 +172,10 @@ export function readLedger(dir: string): LedgerEntry[] {
     if (line.trim().length === 0) continue
     try {
       const entry = JSON.parse(line) as LedgerEntry
-      if (typeof entry === "object" && entry !== null && typeof entry.op === "string") entries.push(entry)
+      if (typeof entry === "object" && entry !== null && typeof entry.op === "string") {
+        // After a memory move the old absolute paths mean the same files in the new folder (core/memory-home.ts).
+        entries.push(typeof entry.path === "string" ? { ...entry, path: forwardPath(entry.path) } : entry)
+      }
     } catch {
       console.error(`[apex.learn] corrupt line in ${file}, skipped`)
     }
@@ -202,6 +206,7 @@ export function writeLearnedSkill(
 ): { created: boolean; backup?: string; path: string } {
   if (!isLearnedSkillId(skill.id)) throw new Error(`invalid skill id: ${skill.id}`)
   const path = skillsRoot ? join(skillsRoot, skill.id, "SKILL.md") : learnedSkillPath(dir, skill.id)
+  assertWritable(path)
   const created = !existsSync(path)
   let backup: string | undefined
   if (!created) {
@@ -291,6 +296,7 @@ export function rollbackSkill(dir: string, which: string, now: number = Date.now
   // The ledger says where the write went (the store, or a project's own skills folder); older entries carry the store path.
   const recorded = target.path && target.path.endsWith(join(skillID, "SKILL.md")) ? target.path : undefined
   const path = recorded ?? learnedSkillPath(dir, skillID)
+  assertWritable(path)
   if (target.created) {
     rmSync(dirname(path), { recursive: true, force: true })
   } else if (target.backup && existsSync(target.backup)) {

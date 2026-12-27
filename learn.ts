@@ -115,6 +115,7 @@ import { promoteSkill } from "./core/learn-promote.js"
 import { cronMatches, parseCron } from "./core/cron.js"
 import { configDirectory } from "./core/server-endpoint.js"
 import { isProjectless, personalSkillsDir, usableProjectId } from "./core/project-config.js"
+import { liveDir, isRetired } from "./core/memory-home.js"
 import { createHostFlag } from "./core/host-flag.js"
 import { pluginLog } from "./core/plugin-log.js"
 import { scanProposal } from "./core/learn-scan.js"
@@ -432,7 +433,9 @@ function offerOf(item: StoredProposal): LearnOffer {
 /** Crea el controlador. Sin efectos hasta que se llama a sus métodos. */
 export function createLearnController(deps: LearnDeps): LearnController {
   const { settings, dir } = deps
-  const wiki: WikiSettings = deps.wiki ?? { dir: defaultWikiDir(), apply: true }
+  // After a memory move this process follows the folder the memory is in now (core/memory-home.ts liveDir).
+  const wikiSource: WikiSettings = deps.wiki ?? { dir: defaultWikiDir(), apply: true }
+  const wiki: WikiSettings = { get dir() { return liveDir(wikiSource.dir) }, get apply() { return wikiSource.apply } }
   const cell: ConsolidateCell = deps.consolidation ?? defaultConsolidateCell()
   const promoteDir = deps.promoteDir ?? join(configDirectory(), "skills")
 
@@ -1206,7 +1209,8 @@ export function registerLearn(
     yield* ctx.skill.transform((editor) => {
       try {
         const archived = archivedSkillIds(learnDirectory())
-        for (const skill of loadLearnedSkills(learnDirectory(), archived)) {
+        // A store memory moved away from is a backup: its skills are not loaded (a rollback would bring them back).
+        for (const skill of isRetired(join(learnDirectory(), "skills", "learned-x")) ? [] : loadLearnedSkills(learnDirectory(), archived)) {
           // memory.store opencode: OpenCode loads its own skills folder; a skill that is also there is not loaded twice.
           if (options.opencodeSkillsDir && existsSync(join(options.opencodeSkillsDir, skill.id, "SKILL.md"))) continue
           editor.add(skill as never)

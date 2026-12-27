@@ -16,10 +16,14 @@ import { claudeConfigDir, formatImportReport, runClaudeImport, undoLastImport, t
 import { outboundRedact } from "./redact.js"
 import { getLearnReviewer } from "./core/learn-reviewer.js"
 import { ingestTick, type MemorySourceConfig } from "./core/memory-sources.js"
-import { formatMigration, migrateStore, opencodeStore, undoMigration, type OpencodeStore } from "./core/memory-store.js"
+import { ensureOpencodeStore, formatMigration, migrateStore, opencodeStore, undoMigration, type OpencodeStore } from "./core/memory-store.js"
+import { readPointer, type ResolvedStore, type StoreSide } from "./core/memory-home.js"
+import { runMemoryStoreCommand, type StoreCommandContext } from "./core/memory-store-command.js"
+import { memoryText, type MemoryLang } from "./core/memory-move-text.js"
 import { defaultWikiDir } from "./core/learn-librarian.js"
 import { learnDirectory } from "./core/learn-store.js"
 import { createHostFlag } from "./core/host-flag.js"
+import { liveDir } from "./core/memory-home.js"
 import { join } from "node:path"
 
 export interface MemoryImportOptions {
@@ -35,6 +39,13 @@ export interface MemoryImportOptions {
   readonly stateDir?: string
   /** Test hook: where Claude's data lives. Default `claudeConfigDir()`. */
   readonly claudeDir?: string
+  /** What the loader decided for `memory.store` (core/memory-home.ts resolveMemoryStore), for `/apex-memory-store status`. */
+  readonly resolved?: ResolvedStore
+  readonly lang?: MemoryLang
+  /** Test hooks of the move (core/memory-move.ts). */
+  readonly stateBase?: string
+  readonly moveHook?: StoreCommandContext["hook"]
+  readonly homeMemoryState?: () => Promise<"on" | "off" | "unknown">
 }
 
 const STARTUP_DELAY_MS = 20_000
@@ -67,7 +78,7 @@ export const USAGE = "[apex · memory import] usage: /apex-memory-import claude 
 
 export function importDeps(options: MemoryImportOptions): ClaudeImportDeps {
   return {
-    wikiDir: options.wikiDir,
+    wikiDir: liveDir(options.wikiDir),
     claudeDir: options.claudeDir ?? claudeConfigDir(),
     redact: (text) => outboundRedact?.(text) ?? text,
   }
@@ -98,7 +109,7 @@ export function runImportCommand(options: MemoryImportOptions, argument: string)
   return formatImportReport(runClaudeImport(deps, { ...(project ? { project } : {}), dryRun }))
 }
 
-export const STORE_USAGE = "[apex · memory store] usage: /apex-memory-store migrate opencode|apex [--dry-run] | undo"
+export const STORE_USAGE = `${memoryText().head} ${memoryText().usage}`
 
 /**
  * `/apex-memory-store`: copies apex's memory between its own store and OpenCode's home_memory layout. A copy, never a move:
@@ -108,6 +119,8 @@ export function runStoreCommand(options: MemoryImportOptions, argument: string):
   const words = splitArgs(argument)
   const stateDir = options.stateDir ?? learnDirectory()
   if (words[0] === "undo" && words.length === 1) return `[apex · memory store] ${undoMigration(stateDir).message}`
+  // After a move the memory is managed by `move` and `back`: a plain copy into the backup folder would only confuse.
+  if (words[0] === "migrate" && readPointer(options.stateBase)) return `[apex · memory store] a move was made: use /apex-memory-store move opencode|apex (or back). \`migrate\` only copies before the first move.`
   if (words[0] !== "migrate" || (words[1] !== "opencode" && words[1] !== "apex")) return STORE_USAGE
   const dryRun = words.slice(2).every((w) => w === "--dry-run") ? words.includes("--dry-run") : undefined
   if (dryRun === undefined) return STORE_USAGE
@@ -119,8 +132,37 @@ export function runStoreCommand(options: MemoryImportOptions, argument: string):
   return formatMigration(report, toOpencode ? "apex → opencode" : "opencode → apex")
 }
 
+function storeSides(options: MemoryImportOptions): { apex: StoreSide; opencode: StoreSide; oc: OpencodeStore } {
+  const oc = options.homeStore ?? opencodeStore()
+  return {
+    apex: { store: "apex", wikiDir: options.apexWikiDir ?? defaultWikiDir(), skillsDir: options.apexSkillsDir ?? join(learnDirectory(), "skills") },
+    opencode: { store: "opencode", wikiDir: oc.memoryDir, skillsDir: oc.skillsDir },
+    oc,
+  }
+}
+
+/** `/apex-memory-store` in full: status, move, back, undo of a move, and the 2.4.41 `migrate` / undo of a copy. */
+export async function runStoreCommandAsync(options: MemoryImportOptions, argument: string): Promise<string> {
+  const words = splitArgs(argument)
+  const sides = storeSides(options)
+  const ctx: StoreCommandContext = {
+    apex: sides.apex,
+    opencode: sides.opencode,
+    resolved: options.resolved ?? { store: options.homeStore ? "opencode" : "apex", source: "config" },
+    ...(options.lang ? { lang: options.lang } : {}),
+    ...(options.stateBase ? { stateBase: options.stateBase } : {}),
+    ...(options.homeMemoryState ? { homeMemory: options.homeMemoryState } : {}),
+    ...(options.moveHook ? { hook: options.moveHook } : {}),
+    prepare: (side) => {
+      if (side.store === "opencode") ensureOpencodeStore(sides.oc)
+    },
+  }
+  return (await runMemoryStoreCommand(ctx, words)) ?? runStoreCommand(options, argument)
+}
+
 export function register(ctx: Plugin.Context, options: MemoryImportOptions): Effect.Effect<void, never, Scope.Scope> {
   return Effect.gen(function* () {
+    const homeMemory = createHostFlag(ctx, "home_memory")
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-memory-import",
@@ -143,13 +185,13 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-memory-store",
-        description: "Copy apex memory to OpenCode's memory folder, or back [migrate opencode|apex [--dry-run] | undo]",
+        description: "Where apex memory lives: status, move to OpenCode's folder or back [status | move opencode|apex [--dry-run] | back | undo]",
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)
-            const text = yield* Effect.sync(() => {
+            const text = yield* Effect.promise(async () => {
               try {
-                return runStoreCommand(options, commandArgument(input.prompt, "apex-memory-store"))
+                return await runStoreCommandAsync({ ...options, homeMemoryState: options.homeMemoryState ?? (() => homeMemory()) }, commandArgument(input.prompt, "apex-memory-store"))
               } catch (error) {
                 return `[apex · memory store] failed: ${String(error instanceof Error ? error.message : error)}`
               }
@@ -160,7 +202,6 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
     })
 
     // No second writer: with OpenCode's home_memory on, the automatic imports below do not run.
-    const homeMemory = createHostFlag(ctx, "home_memory")
     const writersBlocked = async (): Promise<boolean> => options.homeStore !== undefined && (await homeMemory()) === "on"
 
     // Ingest of memory.sources: bounded ticks (two files at most), after the startup, one owner per process.
@@ -174,7 +215,7 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
         ingest.running = true
         void writersBlocked().then((blocked) => (blocked ? undefined : ingestTick({
           sources: () => options.sources ?? [],
-          wikiDir: options.wikiDir,
+          wikiDir: liveDir(options.wikiDir),
           redact: (text) => outboundRedact?.(text) ?? text,
           send: (job) => send({ rootID: "apex_ingest", label: job.label, text: job.text }),
         })))

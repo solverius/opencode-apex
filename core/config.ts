@@ -824,7 +824,9 @@ const hostFlagsConfigSchema = z.object({
 // Memory sources and stores (2.4.16). The whole block is sensitive: it makes apex read paths and choose where memory lives.
 const memoryConfigSchema = z.object({
   // Where apex keeps its memory. apex (default): <state>/apex/wiki. opencode: the layout of OpenCode's home_memory
-  // (<data>/opencode/files/memory, docs/, scripts/; learned skills in <config>/skills). `/apex-memory-store` migrates by copy.
+  // (<data>/opencode/files/memory, docs/, scripts/; learned skills in <config>/skills). `/apex-memory-store move|back` moves it both
+  // ways (copy, check, then switch; the old folder stays as a backup). After a move, where the memory is wins over this value.
+  // The value of a new install with nothing written is decided in core/memory-home.ts (resolveMemoryStore).
   store: z.enum(["apex", "opencode"]).default("apex"),
   // Import from other memory systems. One direction: apex reads, never writes into them.
   import: z

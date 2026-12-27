@@ -8,7 +8,7 @@
  * No network call ever runs inside a lock: git runs before the snapshot and after the apply, never within them.
  */
 
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { REDACTION_MARKER, scanProposal } from "./learn-scan.js"
@@ -37,6 +37,7 @@ import {
 import { withFileLock } from "./registry.js"
 import { stateDirectory } from "./server-endpoint.js"
 import { backupPage, mtimeMs, withWikiLock, writeAtomic } from "./wiki.js"
+import { liveDir, movingNow, readPointer } from "./memory-home.js"
 
 /** `<state>/apex/memory-sync`: lease, state.json and the bare clone live here. */
 export function memorySyncDirectory(base: string = stateDirectory()): string {
@@ -82,6 +83,8 @@ export interface SyncState {
   pushDisabled?: string
   /** `lastSyncedCommit` was merged with a docs folder (2.4.16). Absent: that commit's `docs/` are not a base for this machine. */
   docs?: boolean
+  /** Entries held back for a secret that the person was already told about (hashes, newest last): one notice each. */
+  secretSeen?: string[]
   /** Last good cycle, for `/memory-sync status`. */
   last?: { pushed: boolean; added: number; removed: number; applied: number }
 }
@@ -284,6 +287,7 @@ function listDocs(docsDir: string, prefix = "", depth = 0): string[] {
 
 /** Synced files of the wiki, read under the wiki lock (milliseconds). */
 export function snapshotLocal(wikiDir: string, docsDir?: string): LocalSnapshot {
+  wikiDir = liveDir(wikiDir)
   return withWikiLock(wikiDir, () => {
     const files = new Map<string, string>()
     const frozen = new Map<string, string>()
@@ -317,6 +321,7 @@ export function snapshotLocal(wikiDir: string, docsDir?: string): LocalSnapshot 
 
 /** Newest mtime among the synced files (0 when there are none). */
 export function newestSyncedMtime(wikiDir: string): number {
+  wikiDir = liveDir(wikiDir)
   let newest = 0
   const visit = (rel: string) => {
     const mtime = mtimeMs(join(wikiDir, rel))
@@ -326,6 +331,34 @@ export function newestSyncedMtime(wikiDir: string): number {
   for (const name of listMarkdown(join(wikiDir, "log"))) if (isSyncedPath(`log/${name}`)) visit(`log/${name}`)
   visit("orders.json")
   return newest
+}
+
+/**
+ * An outgoing file with a secret in it: the entry (log) or line (entity page) that holds it is left out of what is pushed, and the
+ * rest of the file goes. Undefined when that is not enough (nothing found per item, or the rest still scans as a secret): the whole
+ * file is then held back, as before. The local file is never touched here.
+ */
+export function stripSecretItems(path: string, text: string, scan: (text: string) => string | undefined): { text: string; dropped: { line: number; item: string }[] } | undefined {
+  const lines = text.split("\n")
+  const keep: string[] = []
+  const dropped: { line: number; item: string }[] = []
+  if (path.startsWith("log/")) {
+    const starts = lines.flatMap((l, i) => (l.startsWith("## ") ? [i] : []))
+    keep.push(...lines.slice(0, starts[0] ?? lines.length))
+    starts.forEach((s, n) => {
+      const block = lines.slice(s, starts[n + 1] ?? lines.length)
+      if (scan(block.join("\n"))) dropped.push({ line: s + 1, item: "entry" })
+      else keep.push(...block)
+    })
+  } else if (path.startsWith("entities/")) {
+    lines.forEach((l, i) => {
+      if (l.trim() !== "" && scan(l)) dropped.push({ line: i + 1, item: "line" })
+      else keep.push(l)
+    })
+  } else return undefined
+  if (dropped.length === 0) return undefined
+  const out = keep.join("\n")
+  return scan(out) ? undefined : { text: out, dropped }
 }
 
 const SCAN_CHUNK = 5000
@@ -399,6 +432,8 @@ function describe(error: unknown): string {
 interface Plan {
   /** Merged files: path → text (null = delete). Frozen paths are absent. */
   readonly merged: Map<string, string | null>
+  /** Files pushed without the entries that hold a secret: what the wiki gets is the full merge, not the pushed text. */
+  readonly full?: ReadonlyMap<string, string>
   /** Paths the apply step must not touch. */
   readonly noApply: Set<string>
   readonly local: Map<string, string>
@@ -411,11 +446,20 @@ interface Plan {
 }
 
 /** One sync cycle. Never throws: every failure is a `failed` result and a state update. */
-export async function runCycle(config: SyncConfig, paths: SyncPaths, deps: CycleDeps, options: CycleOptions): Promise<CycleResult> {
+export async function runCycle(config: SyncConfig, givenPaths: SyncPaths, deps: CycleDeps, options: CycleOptions): Promise<CycleResult> {
+  // A process that still holds the folder memory moved away from syncs the folder it is in now (core/memory-home.ts).
+  // After a move back to apex's own store the OpenCode docs/ folder is no longer synced, even by a process that started before it.
+  const { docsDir: _docs, ...rest } = givenPaths
+  const keepDocs = givenPaths.docsDir !== undefined && readPointer()?.store !== "apex"
+  const paths: SyncPaths = { ...rest, wikiDir: liveDir(givenPaths.wikiDir), ...(keepDocs ? { docsDir: givenPaths.docsDir } : {}) }
   const now = deps.now ?? Date.now
   const pid = deps.pid ?? process.pid
   const log = deps.log
   const skipped = (detail: string): CycleResult => ({ status: "skipped", detail, added: 0, removed: 0 })
+  // Unsafe to sync now, said clearly and without a backoff: a move is copying the memory (the sync lease is held too).
+  const moving = movingNow()
+  if (moving) return skipped(`a memory move is running (${moving}): sync resumes when it ends`)
+  if (paths.wikiDir !== givenPaths.wikiDir) log("warn", `memory sync: the memory moved to ${paths.wikiDir}; syncing it there (reload OpenCode to stop seeing this)`)
 
   mkdirSync(paths.stateDir, { recursive: true })
   let state = readSyncState(paths.stateDir)
@@ -444,6 +488,7 @@ export async function runCycle(config: SyncConfig, paths: SyncPaths, deps: Cycle
   try {
     let plan: Plan | undefined
     let rejectedPush = false
+    const seen = new Set<string>(state.secretSeen ?? [])
 
     for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
       refreshLease(paths.stateDir, now(), pid, lease)
@@ -484,6 +529,7 @@ export async function runCycle(config: SyncConfig, paths: SyncPaths, deps: Cycle
       const result = mergeTree(base, local, remoteFiles)
       const merged = new Map(result.files)
       const noApply = new Set<string>(frozen.keys())
+      const full = new Map<string, string>()
       const freeze = (path: string, reason: string) => {
         log("warn", `memory sync: ${path} skipped this cycle (${reason})`)
         noApply.add(path)
@@ -498,7 +544,22 @@ export async function runCycle(config: SyncConfig, paths: SyncPaths, deps: Cycle
         for (const [path, text] of [...merged]) {
           if (text === null || noApply.has(path) || text === remoteFiles.get(path)) continue
           const hit = deps.scan(text)
-          if (hit) freeze(path, `outgoing: ${hit}`)
+          if (!hit) continue
+          const cut = stripSecretItems(path, text, deps.scan)
+          if (!cut) {
+            freeze(path, `outgoing: ${hit}`)
+            continue
+          }
+          merged.set(path, cut.text)
+          full.set(path, text)
+          for (const d of cut.dropped) {
+            const key = createHash("sha256").update(`${path}\0${d.item}\0${lines0(text, d.line)}`).digest("hex").slice(0, 16)
+            log("warn", `memory sync: ${path} line ${d.line}: ${d.item} not synced (looks like a secret); the rest of the file is`)
+            if (!seen.has(key)) {
+              seen.add(key)
+              deps.alert?.(`memory sync: ${path} line ${d.line} holds something that looks like a secret. That ${d.item === "entry" ? "entry" : "line"} stays on this machine and is not synced; the rest of the file is. Edit or remove it, then run /memory-sync now.`)
+            }
+          }
         }
       }
       for (const path of frozen.keys()) merged.delete(path)
@@ -538,7 +599,7 @@ export async function runCycle(config: SyncConfig, paths: SyncPaths, deps: Cycle
         await deps.hook?.("after-push")
       }
       rejectedPush = false
-      plan = { merged, noApply, local, commit: pushed ?? origin, pushed, added: result.added, removed: result.removed, ...(blocked ? { blocked } : {}) }
+      plan = { merged, full, noApply, local, commit: pushed ?? origin, pushed, added: result.added, removed: result.removed, ...(blocked ? { blocked } : {}) }
       break
     }
 
@@ -564,6 +625,7 @@ export async function runCycle(config: SyncConfig, paths: SyncPaths, deps: Cycle
       ...(guarded ? { guard: { reason: guarded.reason, at: state.guard?.at ?? now() } } : {}),
       ...(disabledPush ? { pushDisabled: disabledPush.reason } : {}),
       ...(paths.docsDir !== undefined ? { docs: true } : {}),
+      ...(seen.size > 0 ? { secretSeen: [...seen].slice(-100) } : {}),
       last: { pushed: plan.pushed !== null, added: plan.added, removed: plan.removed, applied: applied.count },
     }
     writeSyncState(paths.stateDir, next)
@@ -674,8 +736,9 @@ function applyMerged(wikiDir: string, docsDir: string | undefined, plan: Plan, w
     newestMtime = Math.max(newestMtime, mtimeMs(join(wikiDir, rel)) ?? 0)
   }
   withWikiLock(wikiDir, () => {
-    for (const [path, target] of plan.merged) {
+    for (const [path, fullTarget] of plan.merged) {
       if (plan.noApply.has(path)) continue
+      const target = plan.full?.get(path) ?? fullTarget
       const snap = plan.local.get(path) ?? null
       const isDoc = path.startsWith("docs/")
       if (isDoc && !docsDir) continue
@@ -748,4 +811,9 @@ export function statusText(config: SyncConfig, state: SyncState, now: number, ru
     lines.push(`last problem: ${state.lastError}`)
   }
   return lines.join("\n")
+}
+
+/** The text of one line, for the notice key (never logged). */
+function lines0(text: string, line: number): string {
+  return (text.split("\n")[line - 1] ?? "").slice(0, 200)
 }

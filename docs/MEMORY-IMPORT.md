@@ -115,21 +115,66 @@ with `memory/`, `docs/`, `scripts/`; skills in `<config>/skills/<name>/SKILL.md`
 `entities/<Name>.md`, `log/YYYY-MM.md`, `orders.json`. `advisor.learn.wiki.dir` is overridden. Turn apex off and `home_memory` on (or
 the reverse) and both see the same files. apex does not use `memory/projects/`.
 
-- `/apex-memory-store migrate opencode|apex [--dry-run]` copies. `/apex-memory-store undo` removes the files the last migration
-  created, if nobody edited them since. The original is never moved or deleted. A different file already at the destination is
-  kept, and the source is copied beside it as `<name>.from-apex.md` or `.from-opencode.md`. Learned skills (`learned-*`) are copied
-  too; a different skill with the same id is left alone.
 - Learned skills in this mode are written to `<config>/skills/<id>/SKILL.md` with `apex: learned` in the frontmatter. apex does
   not load a learned skill from its own store when one with the same id is already there. Rollback still works.
 - [Memory sync](MEMORY-SYNC.md) also syncs `docs/` in this mode and never `scripts/`.
+- Setting the key does not move anything: use the command below. The first value of a new install is decided in one place
+  (`resolveMemoryStore`, `core/memory-home.ts`): the place of the last move, else the value you wrote, else the default. The default
+  is `apex` in every 2.4.x; the plan is that 2.5.0 makes `opencode` the default **only for a new install** (nothing written and no
+  memory in apex's folder). Memory already in apex stays where it is until you decide to move it.
+
+## Move the memory between apex and OpenCode
+
+`/apex-memory-store` moves the memory in both directions, any number of times, without losing anything.
+
+| Command | What it does |
+| --- | --- |
+| `/apex-memory-store` or `status` | Where the memory is and why, how much is in each folder, what a move would copy, merge or keep apart, the last move, an interrupted move, and a config that disagrees. |
+| `move opencode` / `move apex` | Moves the memory there. Add `--dry-run` to see the plan and write nothing. |
+| `back` | Moves it to the other store. |
+| `undo` | Undoes the last move: the memory goes back (what was written meanwhile comes with it) and the copies that move made are removed from the other folder if nobody edited them. |
+| `migrate opencode\|apex` | The 2.4.41 copy-only command (no switch). It only works before the first move. |
+
+What moves: entities, log, standing orders (global, project and session), the marks inside them (`⟨src:…⟩`, `⟨sup:…⟩`,
+`Superseded:`), `.history/` copies, the import ledgers (`.import/`), and the learned skills. What does not: OpenCode's own files in
+`memory/` (`projects/`, notes you wrote there), `docs/` and `scripts/`.
+
+How a move is made, so you can trust it:
+
+1. **Copy.** Every file is written to a temporary name and renamed, with its modification time (recall dates depend on it). Nothing is
+   deleted and nothing at the source is changed.
+2. **Merge, never overwrite.** A file that already exists at the destination and differs: entity pages and log months are merged
+   (every line of both stays; the page it replaced is kept in `.history/<name>.<hash>.premove`), orders are joined by id, and
+   anything else (the generated index, a skill with the same id, a history copy) is kept as it is while the other version goes to
+   `.conflicts/` of the destination, outside `entities/` so it is neither recalled nor synced. `status` and the move report list them.
+3. **Check.** With the writers' lock held, what changed since the first copy is copied again, then every file is read back and compared
+   (count and sha256). If anything fails, nothing is switched and the memory stays where it was.
+4. **Switch.** Only then `<state>/apex/memory-store.json` says where the memory is. The old folder stays as a backup with a
+   `.moved-to.txt` note.
+5. **Cut in the middle?** Run the same command again: files already copied are recognised, nothing is duplicated, no merge is repeated.
+
+After the switch the old folder takes no writes. A session that started before the move keeps working: its writes (memory tools, the
+learn passes, standing orders, imports, sync) go to the folder the memory is in now, and recall reads it. A write straight into the
+old folder by code that takes its lock is refused with a clear error. A plugin older than 2.4.42 knows nothing of the pointer and would
+keep writing in the old folder: update every OpenCode first, and reload the other windows (`opencode reload`) after a move.
+
+While a move runs, memory sync waits (it holds the same lease) and a second move waits or says it cannot. [Memory sync](MEMORY-SYNC.md#moving-the-memory-and-two-machines)
+explains two machines.
+
+If the config says one store and the memory is in the other (after a move), apex uses where the memory is and says so once in the log and
+in `status`; set `memory.store` to match or remove it. Learned-skill rollback and `/learn-rollback` follow the moved folder.
+
+`memory.import.claude` stays off by default and works with both stores: its ledger moves with the memory, so a second import
+after a move adds nothing twice.
 
 ## Limits
 
 - Imports are one way: apex reads Claude Code's files and your notes, and never writes into them.
 - Imported text is shown as unverified in recall.
 - The `feedback` text of Claude Code memories is a preference bullet, not a standing order.
-- With `memory.store: "opencode"` **and** OpenCode's `home_memory` on (both write in one folder), apex runs none of its automatic
-  writers: idle review, daily pass, consolidation, nightly pass, source ingest and background Claude import. A command you run
-  yourself still works. Reads (recall, search) and the agent's own `apex_memory_save` stay. The flag is read the way OpenCode reads
+- With `memory.store: "opencode"` **and** OpenCode's `home_memory` on (both write in one folder), apex steps back: it runs none of its
+  automatic writers (idle review, daily pass, consolidation, nightly pass, source ingest, background Claude import) and injects no recall
+  (one writer, one injection: OpenCode's). A command you run yourself still works. Search and the agent's own `apex_memory_save` stay.
+  `hostFlags` proposes `home_memory` off, because apex does that job (also in OpenCode's folder); a value you wrote is never changed. The flag is read the way OpenCode reads
   it (`OPENCODE_FLAGS`, then the config); a build that turns it on by default cannot be told apart from off.
 - Ingest and the daily pass spend model quota (the librarian). Index mode and the Claude import use no model.

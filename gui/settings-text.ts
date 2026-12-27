@@ -481,7 +481,7 @@ export const KEY_TEXT: Readonly<Record<string, readonly [string, string, string]
   "hexTuning.maxAudioMinutesPerDay": ["Hex tuning: audio minutes per day", "Ajuste de Hex: minutos de audio por día", "Máximo de minutos de audio enviados al modelo de transcripción en un día."],
   "hexTuning.extraSamples": ["Hex tuning: extra samples folder", "Ajuste de Hex: carpeta de muestras extra", "Carpeta opcional con más grabaciones: líneas *.jsonl {t, file, dur_s, text} junto a sus WAV, como las guardan las llamadas. Vacío: solo las de Hex."],
   "hexTuning.onBattery": ["Hex tuning: work on battery", "Ajuste de Hex: trabajar con batería", "Trabaja mientras el equipo va con batería. Apagado: espera al cargador (solo Linux: en otros sistemas apex no puede saberlo)."],
-  "memory.store": ["Where memory lives", "Dónde vive la memoria", "Apex: la carpeta propia de apex; opencode: la estructura de la memoria de OpenCode. /apex-memory-store la mueve copiando."],
+  "memory.store": ["Where memory lives", "Dónde vive la memoria", "Apex: su carpeta; opencode: la de OpenCode. Cambiarlo no mueve nada: usa /apex-memory-store move."],
   "memory.import.claude.enabled": ["Import Claude Code memories", "Importar memorias de Claude Code", "Copia en segundo plano las memorias de Claude Code al wiki. Nunca escribe en ~/.claude."],
   "memory.import.claude.intervalMinutes": ["Import every", "Importar cada", "Minutos entre dos importaciones (mínimo 5)."],
   "memory.sources": ["Folders of notes", "Carpetas de notas", "Carpetas o archivos de notas usados como memoria, como lista JSON de ruta, glob opcional y modo. Index los lee donde están; ingest envía los cambios al bibliotecario para el wiki."],

@@ -103,6 +103,8 @@ export function anyBusy(now = Date.now()): boolean {
 export interface HostFlagsRegisterInput {
   readonly mode: HostFlagsMode
   readonly modules: () => Modules
+  /** Where the memory is now (2.4.42). */
+  readonly memoryStore?: () => "apex" | "opencode"
   /** Injected in tests. */
   readonly service?: HostFlagsService
 }
@@ -118,6 +120,7 @@ export function register(ctx: Plugin.Context, input: HostFlagsRegisterInput): Ef
         env: () => process.env.OPENCODE_FLAGS,
         hostVersion: () => ctx.app?.version,
         modules: input.modules,
+        ...(input.memoryStore ? { memoryStore: input.memoryStore } : {}),
         busy: () => anyBusy(),
       })
 

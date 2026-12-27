@@ -25,6 +25,8 @@ import { Plugin } from "@opencode/plugin/effect"
 import { Effect, Stream } from "effect"
 import { homedir } from "node:os"
 import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { learnDirectory } from "./core/learn-store.js"
 import { apexConfigSchema, loadApexConfig, IDLE_COMPACT_AFTER_MINUTES_DEFAULT, IDLE_COMPACT_MODULE_DEFAULT, type ApexConfig, type ApexConfigLoadResult } from "./core/config.js"
 import { mapCredentialUse } from "./core/cred-migrate.js"
 import { createCredUi } from "./core/cred-ui.js"
@@ -81,6 +83,7 @@ import { register as registerMemory, memoryOrdersFor } from "./memory.js"
 import { register as registerMemoryImport } from "./memory-import.js"
 import { createSourceIndex } from "./core/memory-sources.js"
 import { applyMemoryStore, ensureOpencodeStore } from "./core/memory-store.js"
+import { explicitStore, readPointer, resolveMemoryStore } from "./core/memory-home.js"
 import { outboundRedact } from "./redact.js"
 import { setMemoryOrdersProvider } from "./core/memory-track.js"
 import { captureLogContext } from "./core/plugin-log.js"
@@ -206,9 +209,14 @@ export default Plugin.define({
         ),
       )
       // `swarm.safeDefaults` fills in the settings the person did not set (core/safe-defaults.ts); without it, the config as loaded.
-      const stored = applyMemoryStore(withSafeSettings(loaded.config, loaded.raw))
+      // Where the memory is (core/memory-home.ts): the pointer of the last move, else what the person wrote, else the serial value.
+      const safeConfig = withSafeSettings(loaded.config, loaded.raw)
+      const apexMemory = { wikiDir: safeConfig.advisor?.learn?.wiki?.dir ?? defaultWikiDir(), skillsDir: join(learnDirectory(), "skills") }
+      const resolvedStore = resolveMemoryStore({ explicit: explicitStore(loaded.raw), pointer: readPointer(), apex: apexMemory })
+      const stored = applyMemoryStore({ ...safeConfig, memory: { ...safeConfig.memory, store: resolvedStore.store } })
       const validatedConfig = stored.config
       const homeStore = stored.store
+      if (resolvedStore.mismatch) console.warn(`[apex.memory] memory.store is "${resolvedStore.mismatch.wanted}" in your config but the memory is in "${resolvedStore.mismatch.actual}" (a move made it so): apex uses where the memory is. See /apex-memory-store status.`)
       if (homeStore) {
         try {
           ensureOpencodeStore(homeStore)
@@ -487,6 +495,7 @@ export default Plugin.define({
       yield* isolate("host flags", registerHostFlags(ctx, {
         mode: validatedConfig.hostFlags?.mode ?? "off",
         modules: () => hostFlagModules(validatedConfig, IDLE_COMPACT_MODULE_DEFAULT, failedFeatures()),
+        memoryStore: () => readPointer()?.store ?? resolvedStore.store,
       }))
 
       // Notas silenciosas con texto invisible en las sesiones del puente acp (core/silent-sentinel.ts).
@@ -514,6 +523,7 @@ export default Plugin.define({
             ;(warm as { unref?: () => void }).unref?.()
           }
           yield* isolate("memory tools", registerMemory(ctx, {
+            ...(homeStore ? { yieldToHomeMemory: true } : {}),
             wikiDir: moduleConfigs.advisor.learn?.wiki?.dir ?? defaultWikiDir(),
             ...(sourceIndex ? { extra: () => sourceIndex.snapshot() } : {}),
             // Wiki recall (core/wiki-recall-hook.ts): on by default; `advisor.learn.recall.enabled: false` turns it off.
@@ -535,6 +545,8 @@ export default Plugin.define({
             claude: validatedConfig.memory?.import?.claude ?? { enabled: false, intervalMinutes: 60 },
             sources: validatedConfig.memory?.sources ?? [],
             ...(homeStore ? { homeStore } : {}),
+            apexWikiDir: apexMemory.wikiDir,
+            resolved: resolvedStore,
           }))
         }
       }
