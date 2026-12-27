@@ -34,7 +34,7 @@ const NEGATED = /(?<!\w)(?:no|sin|nunca|jamas|ni|don'?t|do\s+not|without|never)\
 
 const plain = (text: string): string => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
 
-/** The kinds of risk the text shows (names for the advisor and the brain), or none. */
+/** The kinds of risk the text shows (names for the advisor and the butler), or none. */
 export function risksOf(text: string): string[] {
   const flat = plain(text.slice(0, RISK_SCAN_MAX)).replace(NEGATED, " ")
   return PATTERNS.filter(([, re]) => re.test(flat)).map(([name]) => name)

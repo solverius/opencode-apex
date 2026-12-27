@@ -404,7 +404,7 @@ export default Plugin.define({
 
       // Opt-in: texto, RPC `apex-ui` y formularios de decisión para el plan (ui.ts, docs/design/UI.md).
       if (validatedConfig.modules?.ui ?? false) {
-        // Apart from the UI: a failure here leaves the call without its brain, not the window without apex.
+        // Apart from the UI: a failure here leaves the call without its butler, not the window without apex.
         yield* isolate("voice-call-agent", ensureCallAgent(ctx))
         yield* isolate("ui", registerUi(ctx, validatedConfig.ui ?? {}, panel, credUi, workbench))
       }

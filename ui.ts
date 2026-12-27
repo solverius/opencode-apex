@@ -70,7 +70,11 @@ import { markStopped, ownedPIDs } from "./core/plan-processes.js"
 import { UI_RPC_DEFINITION } from "./rpc-ui.js"
 import type { CredRequestEvent, PlanUpdatedEvent } from "./rpc-ui.js"
 import { createCredUi, type CredUi } from "./core/cred-ui.js"
-import { redactHandler } from "./redact.js"
+import { registerHeardTool } from "./core/voice-call-heard-tool.js"
+import { livePersonaPort } from "./core/voice-call-persona.js"
+import { liveVocabulary } from "./core/voice-call-vocab.js"
+import { learnFix, runningCall } from "./core/wb-voice-call-rpc.js"
+import { outboundRedact, redactHandler } from "./redact.js"
 import { sayHidden } from "./core/hidden-messages.js"
 import { createSettingsRpc } from "./core/settings-rpc.js"
 import { memoryOpsOf, memoryScope, publishWorkbench, quietNote, routeObserver, setWorkbenchSinks, startProposalsTimer, withSwarmReload, workbenchHandlers, type RouteProducerDep, type WatchObserverDep } from "./core/workbench-rpc.js"
@@ -721,6 +725,8 @@ export function register(
       Stream.runForEach((event) => Effect.promise(() => shellLive.onEvent(event as never, (data) => emitShellLive(data as never)))),
       Effect.forkScoped,
     )
+    // The tool of the voice call in mode session (core/voice-call-heard-tool.ts): there only while a call runs.
+    const heardReload = yield* registerHeardTool(ctx, { active: () => runningCall()?.mode === "session" && runningCall()?.stopped === false, learn: learnFix })
     const apexUi = yield* ctx.rpc.register(UI_RPC_DEFINITION as never, {
       ...effectHandlers(settingsRpc.handlers),
       ...effectHandlers(shellLive.handlers),
@@ -740,6 +746,12 @@ export function register(
             proposals,
             usage: () => workbench.config().usage,
             voice: () => workbench.config().voice,
+            voiceCall: {
+              persona: livePersonaPort(ctx),
+              vocab: liveVocabulary((text) => outboundRedact?.(text)),
+              redact: (text) => outboundRedact?.(text),
+              callTool: () => heardReload(),
+            },
             maintStandalone: () => workbench.config().maintenance.stuck.standalone === true,
           },
           workbench.enabled,

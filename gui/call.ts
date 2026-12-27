@@ -53,6 +53,9 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   let anywhere = false
   let starting = false
   let polling = false
+  /** The mode picked in this window for the next call; unset: the setting's. */
+  let chosen: "session" | "butler" | undefined
+  const modeNow = (): "session" | "butler" => chosen ?? (status?.mode === "session" ? "session" : "butler")
   /** A start that failed before there was a call, shown in the drawer. */
   let message = ""
   let dismissed = false
@@ -148,7 +151,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     callSession = sessionID
     anywhere = false
     changed.Fire()
-    const res = await Server.RpcAsync(RPC_ID, "call.start", { sessionID, directory, lang: App.Locale() }, { directory: directory || undefined, timeout: START_TIMEOUT_S }).catch(() => undefined)
+    const res = await Server.RpcAsync(RPC_ID, "call.start", { sessionID, directory, lang: App.Locale(), mode: modeNow() }, { directory: directory || undefined, timeout: START_TIMEOUT_S }).catch(() => undefined)
     const out = outputOf(res)
     if (isObj(out) && out.ok === true) {
       starting = false
@@ -185,7 +188,22 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   }
 
   bridge.callActive = calling
-  bridge.callKey = () => `${usable()}:${calling()}:${callSession}:${anywhere}:${App.Locale()}`
+  bridge.callKey = () => `${usable()}:${calling()}:${callSession}:${anywhere}:${App.Locale()}:${modeNow()}`
+  bridge.callMode = (sid) => {
+    if (!usable() || sid === "" || calling()) return null
+    return ui.segmented({
+      key: "apex-call-mode",
+      items: [
+        { id: "session", label: say("modeSession") },
+        { id: "butler", label: say("modeButler") },
+      ],
+      value: modeNow(),
+      onChange: (event) => {
+        chosen = event.value === "session" ? "session" : "butler"
+        changed.Fire()
+      },
+    })
+  }
   bridge.callIcon = (sid, dir) => {
     if (!usable() || sid === "") return null
     const busyElsewhere = calling() && !anywhere && callSession !== sid

@@ -6,6 +6,8 @@
 const spanish = (lang: string): boolean => /^es\b/i.test(lang)
 
 /** What the session is doing, as far as its messages tell. */
+import { chatBlock } from "./chat.js"
+
 export type Doing = "queued" | "thinking" | "command" | "reading" | "editing" | "web" | "helper" | "working" | "permission"
 
 /** The tool's name → what to say about it. Unknown tools are just work. */
@@ -29,7 +31,7 @@ const DOING: Readonly<Record<Doing, readonly [string, string]>> = {
   working: ["Estoy en ello.", "I'm on it."],
   permission: ["Necesito tu permiso para seguir. Lo tienes en la pantalla.", "I need your permission to go on. It is on your screen."],
 }
-/** With a brain that can take the answer by voice (core/voice-call-brain.ts): the person may answer aloud or on the screen. */
+/** With a butler that can take the answer by voice (core/voice-call-butler.ts): the person may answer aloud or on the screen. */
 const PERMISSION_BY_VOICE: readonly [string, string] = ["Necesito tu permiso para seguir. Puedes decírmelo ahora, o lo tienes en la pantalla.", "I need your permission to go on. You can tell me now, or it is on your screen."]
 const OPENERS: readonly (readonly [string, string])[] = [
   ["Sigo con ello.", "Still on it."],
@@ -55,7 +57,7 @@ export function quietLine(lang: string, asked: number, muted: boolean): string {
 /** Said before hanging up on work that takes long: the session goes on without the call. */
 export const longWorkLine = (lang: string): string =>
   spanish(lang) ? "Esto va para largo, así que cuelgo. El trabajo sigue y tendrás el resultado en la pantalla." : "This will take a while, so I'm hanging up. The work goes on and the result will be on your screen."
-/** The brain failed on an order that looks risky: it does not go to the session unchecked. */
+/** The butler failed on an order that looks risky: it does not go to the session unchecked. */
 export const uncheckedLine = (lang: string): string =>
   spanish(lang) ? "No he podido revisar esa orden, así que no la he enviado. ¿Me la repites?" : "I could not check that order, so I did not send it. Can you say it again?"
 /** Said when a request goes to the session. */
@@ -172,10 +174,18 @@ Examples:
 }
 
 /** The prompt that goes to the session: the person's request, marked as spoken, and how to write an answer that is heard. */
-export function promptOf(request: string, lang = "en", reading = ""): string {
+export function promptOf(request: string, lang = "en", reading = "", hints: readonly string[] = [], chat: readonly string[] = []): string {
   const note = spanish(lang)
     ? "(Tu respuesta final se oirá en una llamada: una o dos frases cortas habladas, sin markdown, listas, rutas ni código, con números y unidades como se dicen. Si hay más de tres cosas, di cuántas hay y las tres principales, y ofrece el resto.)"
     : "(Your final answer will be heard on a call: one or two short spoken sentences, no markdown, lists, paths or code, numbers and units as people say them. With more than three things, say how many and the main three, and offer the rest.)"
-  const hint = reading === "" ? "" : spanish(lang) ? `(Transcrito de su voz. El asistente de voz entendió: ${reading})\n` : `(Transcribed from speech. The voice assistant understood: ${reading})\n`
-  return `[Voice call] ${request.trim()}\n\n${hint}${note}`
+  const vocabulary = hints.length === 0 ? "" : spanish(lang) ? `(Por el sonido, de sus propios términos: ${hints.join("; ")}. Es una pista, no un hecho.)\n` : `(By sound, from their own terms: ${hints.join("; ")}. A hint, not a fact.)\n`
+  const hint =
+    reading === ""
+      ? ""
+      : spanish(lang)
+        ? `(Transcrito de su voz. El asistente de voz entendió: ${reading}. Son dos versiones del mismo audio: decide con tu contexto cuál quiso decir; si la diferencia cambia lo que harías, pregunta en vez de adivinar.)\n`
+        : `(Transcribed from speech. The voice assistant understood: ${reading}. Two versions of the same audio: decide from your context which one they meant; if the difference changes what you would do, ask instead of guessing.)\n`
+  // The recent talk goes last, in the new message and apart from the request: nothing in the system part changes, so the cache of the prompt holds.
+  const block = chatBlock(chat)
+  return `[Voice call] ${request.trim()}\n\n${hint}${vocabulary}${note}${block === "" ? "" : `\n\n${block}`}`
 }

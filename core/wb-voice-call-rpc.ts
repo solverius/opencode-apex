@@ -6,14 +6,14 @@
  *   - call.state: the pump's last snapshot, `{ snapshot, active, sessionID }`. A window that stops asking for 15 s hangs the call up.
  *   - call.mute `{ muted }`, call.stop.
  *   - call.toggle `{ lang? }` (2.4.32, the keyboard shortcut through `apex-call`, bin/apex-call.mjs): a call running → hangs it up; none →
- *     starts one for the last active session (or with none, if there is a brain), with no window: that call is not hung up for lack of
+ *     starts one for the last active session (or with none, if there is a butler), with no window: that call is not hung up for lack of
  *     polls. The silence and long-work hang-ups and the daemon's MAX_CALL_MS bound it; a backstop here covers a daemon that never does.
  *     `call.changed` (event) tells the open windows to pick the call up.
  *
  * Delegation: when the voice model hands work over, the request goes to the OpenCode session of the call as a user prompt
  * (the same endpoint the prompt box uses: a busy session queues it, nothing is interrupted), and the session's last
- * answer, shortened to be spoken, goes back to the call. With a brain (core/voice-call-brain.ts) the work may go to several
- * sessions at once, follow one that was already running, and go on in steps (`then`): a step's results return to the brain,
+ * answer, shortened to be spoken, goes back to the call. With a butler (core/voice-call-butler.ts) the work may go to several
+ * sessions at once, follow one that was already running, and go on in steps (`then`): a step's results return to the butler,
  * which sends the next one. What is said on the call is only ever a prompt to a session: permissions, tools and approvals are
  * the session's own, so nothing is bypassed. At most one call at a time.
  */
@@ -21,7 +21,11 @@
 import type { ApexConfig } from "./config.js"
 import { helpersDirectory } from "./helper-dir.js"
 import { serverJson } from "./ui-server.js"
-import { activeSessions, createBrain, lastActiveSession, liveBrainServer, type Brain, type Sent, type TurnResult } from "./voice-call-brain.js"
+import { createConsent, type Consent } from "./voice-call-consent.js"
+import { loadPersona, runVoiceTool, VOICE_TOOLS_AT_ONCE, type Persona, type PersonaPort } from "./voice-call-persona.js"
+import { modeOf, type CallMode } from "./voice/persona.js"
+import { recentChat } from "./voice/chat.js"
+import { activeSessions, createButler, soft, lastActiveSession, liveButlerServer, type Butler, type Sent, type TurnResult } from "./voice-call-butler.js"
 import { callDaemonPort, type CallDaemonPort } from "./voice-call-client.js"
 import { failureSpeech, lastSaid, messagesOf, progressOf, RESULT_SPEECH_MAX, settled, type CallSnapshot } from "./voice/call.js"
 import { doingOf, fromSession, promptOf, speechOf, uncheckedLine, WAIT_FIRST_MS, waitGap, waitLine, type Doing } from "./voice/spoken.js"
@@ -39,12 +43,16 @@ export const WINDOW_GONE_MS = 15_000
 export const HEADLESS_MAX_MS = 56 * 60_000
 /** A toggle that starts a call waits this long to see it connect, so a voice server that is off is reported to the person. */
 const CONNECT_WAIT_MS = 8000
+/** The voice agent and the vocabulary are looked up before the call starts, each at most this long. */
+const PREPARE_MS = 2500
+/** The window counts as in view when it asked for the state this recently. */
+const WINDOW_VISIBLE_MS = 3000
 const POLL_MS = 1500
 /** A delegation that takes longer than this is checked for a permission waiting on the screen. */
 const PERMISSION_AFTER_MS = 3000
 /** A delegation waits for the session up to this long (a queued prompt waits for the one running). */
 const DELEGATION_MAX_MS = 30 * 60_000
-/** Steps the brain may take on its own after one request of the person: a plan that never ends spends money. */
+/** Steps the butler may take on its own after one request of the person: a plan that never ends spends money. */
 export const MAX_STEPS = 6
 /** With several sessions at work, at least this long between two wait lines for each of them. */
 const WAIT_APART_MS = 10_000
@@ -70,10 +78,22 @@ export interface CallRpcDeps {
   readonly sleep: (ms: number) => Promise<void>
   /** Where the running call is kept. OpenCode loads the plugin once per folder and the window may ask any of them. */
   readonly shared?: CallStore
-  /** The model that decides (core/voice-call-brain.ts). Absent or null: requests go straight to the session. */
-  readonly brain?: (origin: { sessionID: string; directory: string }, lang: string) => Brain | null
-  /** Whether a brain would be made (a call may start with no session only then). Default: `brain` is given. */
-  readonly brainOn?: () => boolean
+  /** The butler (core/voice-call-butler.ts). Absent or null: requests go straight to the session. `onFixes`: words it says were mangled. */
+  readonly butler?: (origin: { sessionID: string; directory: string }, lang: string, hooks: { onFixes: (fixes: readonly { said: string; meant: string }[]) => void }) => Butler | null
+  /** The voice as an OpenCode agent: its prompt and the tools it may run (core/voice-call-persona.ts). Absent: apex's own prompt, no OpenCode tools. */
+  readonly persona?: PersonaPort
+  /** The cold vocabulary of a call (core/voice-call-vocab.ts), already redacted. */
+  readonly vocab?: (input: { sessionID: string; directory: string; mode: CallMode }) => Promise<string[]>
+  /** The spoken yes without a butler (mode session): by code, no model. Absent: permissions are answered on the screen. */
+  readonly consent?: (lang: string) => Consent | null
+  /** The redaction engine, for what a voice tool returns. Undefined result: nothing is shown. */
+  readonly redact?: (text: string) => string | undefined
+  /** A line for the log: a problem with the person's settings. */
+  readonly log?: (line: string) => void
+  /** A call began or ended (the tool of the session mode is there only during one). */
+  readonly callTool?: (active: boolean) => void
+  /** Whether a butler would be made (a call may start with no session only then). Default: `butler` is given. */
+  readonly butlerOn?: () => boolean
   /** The session the person used last (2.4.32). Null or absent: none. */
   readonly lastSession?: () => Promise<{ sessionID: string; directory: string; title: string } | null>
   /** The running call changed (started or ended): the open windows look again. */
@@ -86,7 +106,11 @@ interface Handed {
   readonly reading?: string
   /** `request` is the person's own transcribed words; absent (an older daemon) counts as yes. */
   readonly heard?: boolean
-  readonly tool?: { readonly name: string; readonly arguments: unknown }
+  readonly tool?: { readonly name: string; readonly arguments: unknown; readonly exec?: boolean }
+  /** `heard "X", probably "Y"`, by sound against the vocabulary. */
+  readonly hints?: readonly string[]
+  /** The talk since the last request (core/voice/chat.ts). */
+  readonly chat?: readonly string[]
 }
 
 /** The one call of this OpenCode process. */
@@ -103,12 +127,18 @@ export interface Running {
   /** Started by the shortcut: no window is needed (no hang-up for lack of polls), bounded by HEADLESS_MAX_MS. */
   readonly headless: boolean
   readonly startedAt: number
+  /** Who the voice talks to in this call. */
+  readonly mode: CallMode
+  readonly persona?: Persona
+  consent?: Consent
+  /** OpenCode tools the voice is running now. */
+  tools: number
   lastSeen: number
   snapshot: CallSnapshot | null
   stopped: boolean
   /** The window read the ended state. */
   seenEnded: boolean
-  brain?: Brain
+  butler?: Butler
   /** Pieces of work followed right now, in every session. */
   busy: number
   /** Plans with steps left: they go on after hanging up, in silence. */
@@ -128,25 +158,64 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     return !!cfg && cfg.enabled && cfg.call.enabled
   }
 
-  /** One request: the brain decides what happens to it, or, without one, the session gets it as it was said. */
+  /** One request: the butler decides what happens to it, or, without one, the session gets it as it was said. */
+  /** An OpenCode tool the voice runs itself: with the voice agent's permissions, a time limit, a cut and redacted result. Never blocks the call. */
+  async function runTool(call: Running, id: string, d: Handed): Promise<void> {
+    const persona = call.persona
+    let text = "That function is not available."
+    if (persona && deps.persona && d.tool && call.tools < VOICE_TOOLS_AT_ONCE) {
+      call.tools++
+      try {
+        text = await runVoiceTool(deps.persona, persona, d.tool, deps.redact ?? (() => undefined))
+      } finally {
+        call.tools--
+      }
+    } else if (call.tools >= VOICE_TOOLS_AT_ONCE) text = "Too many functions are running: try again in a moment."
+    if (!call.stopped) await deps.daemon.post("toolresult", { id, text }, false)
+  }
+
+  /** The recent talk of a request, ready for whoever decides: redacted line by line, cut, and none when the setting is off. */
+  function chatFor(d: Handed): string[] {
+    if (deps.config()?.call.recentChat === false || !d.chat || d.chat.length === 0) return []
+    const redact = deps.redact
+    if (!redact) return []
+    const clean: string[] = []
+    for (const line of d.chat.slice(-24)) {
+      const text = redact(String(line).slice(0, 600))
+      if (text !== undefined) clean.push(text)
+    }
+    return recentChat(clean)
+  }
+
   async function delegate(call: Running, id: string, d: Handed): Promise<void> {
-    // A custom tool call names the tool and its arguments: the brain (or the session) decides what it means. apex runs nothing from it.
+    if (d.tool?.exec) return runTool(call, id, d)
+    // A custom tool call names the tool and its arguments: the butler (or the session) decides what it means. apex runs nothing from it.
     const named = d.tool ? `the voice model called the tool "${d.tool.name}" with arguments ${JSON.stringify(d.tool.arguments) ?? "{}"}` : ""
     const request = d.request !== "" ? d.request : named
     const reading = d.request !== "" ? [d.reading, named].filter(Boolean).join("; ") : (d.reading ?? "")
-    const turn = call.brain ? await call.brain.turn(request, reading, d.heard !== false).catch(() => null) : null
+    // The recent talk, as context only: through the redaction engine (without one nothing is added), cut again here, and off with voice.call.recentChat.
+    const chat = chatFor(d)
+    const turn = call.butler ? await call.butler.turn(request, reading, d.heard !== false, d.hints ?? [], chat).catch(() => null) : null
     if (call.stopped) return
-    if (!turn && call.brain && isRisky(request)) {
+    // Mode session: a question about a permission is waiting for the person's words, which code reads (core/voice-call-consent.ts).
+    if (!call.butler && call.consent) {
+      const handled = await call.consent.turn(request, d.heard !== false).catch(() => null)
+      if (handled !== null) {
+        if (!call.stopped) await tell(call, "result", id, handled)
+        return
+      }
+    }
+    if (!turn && call.butler && isRisky(request)) {
       await tell(call, "result", id, uncheckedLine(call.lang))
       return
     }
-    // A call from the shortcut with no session has nowhere to send a request the brain did not take.
+    // A call from the shortcut with no session has nowhere to send a request the butler did not take.
     if (!turn && call.sessionID === "") {
       await tell(call, "result", id, failureSpeech(call.lang))
       return
     }
     if (!turn) {
-      const spoken = await follow(call, id, { sessionID: call.sessionID, directory: call.directory, title: "", text: request }, false, reading)
+      const spoken = await follow(call, id, { sessionID: call.sessionID, directory: call.directory, title: "", text: request }, false, reading, d.hints, chat)
       if (!call.stopped) await deps.daemon.post("result", { id, text: spoken }, false)
       return
     }
@@ -158,7 +227,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     if (!call.stopped && (text !== "" || action !== "say")) await deps.daemon.post(action, action === "bye" ? { text } : { id, text }, false)
   }
 
-  /** What the brain decided: its work is followed and read out, or handed back to it when it had a plan. */
+  /** What the butler decided: its work is followed and read out, or handed back to it when it had a plan. */
   async function carryOut(call: Running, id: string, first: TurnResult): Promise<void> {
     let turn = first
     for (let step = 1; ; step++) {
@@ -172,19 +241,19 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       let results: string[]
       try {
         results = await followAll(call, id, turn.sent, plan !== undefined)
-        if (plan !== undefined) next = (await call.brain?.resume(plan).catch(() => null)) ?? null
+        if (plan !== undefined) next = (await call.butler?.resume(plan).catch(() => null)) ?? null
       } finally {
         if (plan !== undefined) call.plans--
-        if (call.stopped && call.plans === 0) call.brain?.close()
+        if (call.stopped && call.plans === 0) call.butler?.close()
       }
       if (plan === undefined) return
-      // The brain gave no next step: the person still hears what came back.
+      // The butler gave no next step: the person still hears what came back.
       if (!next) return tell(call, "result", id, results.join(" "))
       turn = next
     }
   }
 
-  /** Follows every piece of work. `kept`: the brain hears the results, not the person. */
+  /** Follows every piece of work. `kept`: the butler hears the results, not the person. */
   async function followAll(call: Running, id: string, sent: readonly Sent[], kept: boolean): Promise<string[]> {
     let left = sent.length
     return Promise.all(
@@ -192,7 +261,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         const named = sent.length > 1 || call.busy > 1 || work.sessionID !== call.sessionID
         const spoken = await follow(call, id, work, kept)
         const line = named ? fromSession(call.lang, work.title, spoken) : spoken
-        call.brain?.done(work.sessionID, spoken, !kept && !call.stopped)
+        call.butler?.done(work.sessionID, spoken, !kept && !call.stopped)
         left--
         // The request stays open until its last piece of work is back.
         if (!kept) await tell(call, left === 0 ? "result" : "say", id, line)
@@ -202,9 +271,9 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   }
 
   /** Sends a prompt to a session and waits for its answer, spoken form; a failure becomes a short spoken apology. */
-  async function follow(call: Running, id: string, work: Sent, kept: boolean, reading?: string): Promise<string> {
+  async function follow(call: Running, id: string, work: Sent, kept: boolean, reading?: string, hints: readonly string[] = [], chat: readonly string[] = []): Promise<string> {
     const { sessionID, directory } = work
-    const text = promptOf(work.text, call.lang, reading)
+    const text = promptOf(work.text, call.lang, reading, hints, chat)
     let spoken = failureSpeech(call.lang)
     let found = work.watch === true
     call.busy++
@@ -235,9 +304,11 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
           }
           // Silence sounds like a dropped call: say something true about the work now and then, and a pending permission at once.
           if (call.stopped || deps.now() - began < PERMISSION_AFTER_MS) continue
-          const question = call.brain ? await call.brain.asks(sessionID).catch(() => null) : null
+          const question = call.butler ? await call.butler.asks(sessionID).catch(() => null) : call.consent ? await call.consent.asks(sessionID).catch(() => null) : null
           if (question && !call.stopped) {
-            await deps.daemon.post("say", { text: question }, false)
+            const read = call.butler?.lastAsk?.() ?? call.consent?.lastAsk()
+            // The daemon knows this speech is a permission question: if it is cut off it says so, and what to say again.
+            await deps.daemon.post("say", { text: question, tag: "permission", ...(read ? { essential: read.essential, again: read.again } : {}) }, false)
             before = "permission"
             next = deps.now() + waitGap(1)
             continue
@@ -245,7 +316,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
           const asks = (await deps.session.waiting?.(sessionID, directory)) === true
           if (!(asks && before !== "permission") && (deps.now() < next || deps.now() < call.quietUntil)) continue
           const doing: Doing = asks ? "permission" : !found ? "queued" : progress.tool === "" ? "thinking" : doingOf(progress.tool)
-          const reply = await deps.daemon.post<{ ok?: boolean }>("progress", { id, text: waitLine(call.lang, doing, said, before, asks && call.brain?.canAnswer?.(sessionID) === true) }, false)
+          const reply = await deps.daemon.post<{ ok?: boolean }>("progress", { id, text: waitLine(call.lang, doing, said, before, asks && (call.butler?.canAnswer?.(sessionID) === true || call.consent?.canAnswer(sessionID) === true)) }, false)
           if (reply?.ok !== true) continue
           next = deps.now() + waitGap(said) * call.busy
           if (call.busy > 1) call.quietUntil = deps.now() + WAIT_APART_MS
@@ -261,17 +332,49 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     return spoken
   }
 
-  /** A call is going (a session id may be empty only with a brain, for a call from the shortcut). Starts the daemon's call and the pump. */
-  async function begin(sessionID: string, directory: string, lang: string, headless: boolean): Promise<Reply> {
-    const reply = await deps.daemon.post<{ ok?: boolean; error?: string; code?: string }>("start", { lang }, true)
+  /** A call is going (a session id may be empty only with a butler, for a call from the shortcut). Starts the daemon's call and the pump. */
+  async function begin(sessionID: string, directory: string, lang: string, headless: boolean, chosen?: unknown): Promise<Reply> {
+    const cfg = deps.config()?.call
+    const mode = modeOf(cfg?.mode, chosen)
+    // The voice as an agent, and what it hears right: found before the call starts, each with a short limit so a slow one never delays it.
+    const persona = deps.persona && cfg ? await soft(() => loadPersona(deps.persona!, cfg.agent, cfg.tools?.opencode ?? []), undefined, PREPARE_MS) : undefined
+    for (const note of persona?.notes ?? []) deps.log?.(`[apex] ${note}`)
+    const terms = deps.vocab && cfg?.vocabulary?.auto === true ? await soft(() => deps.vocab!({ sessionID, directory, mode }), [], PREPARE_MS) : []
+    const context = {
+      mode,
+      ...(persona ? { persona: { ...(persona.prompt !== "" ? { prompt: persona.prompt } : {}), tools: persona.defs } } : {}),
+      ...(terms.length > 0 ? { terms } : {}),
+    }
+    const reply = await deps.daemon.post<{ ok?: boolean; error?: string; code?: string }>("start", { lang, context }, true)
     if (!reply) return fail("daemon", "The apex daemon is not available.")
     if (reply.ok !== true) return fail(reply.code ?? "failed", reply.error ?? "The call could not start.")
-    const call: Running = { sessionID, directory, lang, headless, startedAt: deps.now(), lastSeen: deps.now(), snapshot: null, stopped: false, seenEnded: false, busy: 0, plans: 0, quietUntil: 0 }
-    call.brain = deps.brain?.({ sessionID, directory }, lang) ?? undefined
+    const call: Running = { sessionID, directory, lang, headless, mode, ...(persona ? { persona } : {}), tools: 0, startedAt: deps.now(), lastSeen: deps.now(), snapshot: null, stopped: false, seenEnded: false, busy: 0, plans: 0, quietUntil: 0 }
+    // Mode session: the voice talks to the open session and no other agent exists, so no butler and no extra session.
+    call.butler =
+      mode === "butler"
+        ? deps.butler?.({ sessionID, directory }, lang, { onFixes: (fixes) => void deps.daemon.post("vocab", { fixes }, false) }) ?? undefined
+        : undefined
+    if (mode === "session") call.consent = deps.consent?.(lang) ?? undefined
     store.running = call
+    deps.callTool?.(true)
     void pump(call)
     deps.changed?.()
     return { ok: true }
+  }
+
+  /**
+   * The spoken question about a permission was cut off. A clear yes or no that cut it counts at once when the request is already in view
+   * (the call's window is open and polling) or the essentials were said; the one that was being read is the one it answers. Otherwise it
+   * counts as not read: it is asked again, only the essentials.
+   */
+  function cutQuestion(call: Running, essential: boolean): void {
+    const visible = !call.headless && deps.now() - call.lastSeen < WINDOW_VISIBLE_MS
+    if (essential || visible) {
+      call.butler?.cutAsk?.()
+      return
+    }
+    call.butler?.unread?.()
+    call.consent?.unread()
   }
 
   async function hangUp(call: Running): Promise<void> {
@@ -288,7 +391,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         call.stopped = true
         break
       }
-      const reply = await deps.daemon.post<{ snapshot: CallSnapshot | null; delegations: Array<Handed & { id: string }> }>("state", {}, false)
+      const reply = await deps.daemon.post<{ snapshot: CallSnapshot | null; delegations: Array<Handed & { id: string }>; askCuts?: Array<{ essential: boolean }> }>("state", {}, false)
       // Hung up while this read was on its way: the ended state stands.
       if (call.stopped) break
       if (!reply) {
@@ -297,6 +400,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         break
       }
       call.snapshot = reply.snapshot
+      for (const cut of reply.askCuts ?? []) cutQuestion(call, cut.essential)
       for (const d of reply.delegations) void delegate(call, d.id, d)
       if (!reply.snapshot || reply.snapshot.phase === "ended") {
         call.stopped = true
@@ -304,7 +408,8 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       }
       await deps.sleep(PUMP_MS)
     }
-    if (call.plans === 0) call.brain?.close()
+    if (call.plans === 0) call.butler?.close()
+    deps.callTool?.(false)
     if (store.running === call && call.snapshot?.phase === "ended") {
       // Keep the ended state readable until the window has seen it, then forget the call.
       const seenBy = deps.now() + 5000
@@ -317,18 +422,19 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     "call.status": async (_input: EmptyInput) => {
       if (!enabled()) return { enabled: false, available: false }
       const cfg = deps.config()!
+      const mode = modeOf(cfg.call.mode)
       const resolved = deps.resolve(cfg.call.model)
-      if (!resolved.ok) return { enabled: true, available: false, code: resolved.code, error: resolved.error }
-      return { enabled: true, available: true, ...publicTarget(resolved.target) }
+      if (!resolved.ok) return { enabled: true, available: false, mode, code: resolved.code, error: resolved.error }
+      return { enabled: true, available: true, mode, ...publicTarget(resolved.target) }
     },
 
-    "call.start": async (input: { sessionID?: string; directory?: string; lang?: string } | undefined) => {
+    "call.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string } | undefined) => {
       if (!enabled()) return fail("off", "Voice calls are off.")
       const sessionID = typeof input?.sessionID === "string" ? input.sessionID : ""
       if (sessionID === "") return fail("no-session", "Open a session first.")
       if (store.running && !store.running.stopped) return fail("in-call", "A call is already running.")
       const lang = typeof input?.lang === "string" && input.lang !== "" ? input.lang : "en"
-      return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false)
+      return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode)
     },
 
     "call.toggle": async (input: { lang?: string } | undefined) => {
@@ -346,7 +452,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         const resolved = deps.resolve(deps.config()!.call.model)
         if (!resolved.ok) return fail(resolved.code, resolved.error)
         const last = (await deps.lastSession?.().catch(() => null)) ?? null
-        if (!last && !(deps.brainOn?.() ?? deps.brain !== undefined)) return fail("no-session", "There is no session to call from and the call brain is off: open a session in OpenCode first.")
+        if (!last && !(deps.butlerOn?.() ?? deps.butler !== undefined)) return fail("no-session", "There is no session to call from and the call has no butler (voice.call.mode is session): open a session in OpenCode first.")
         const lang = typeof input?.lang === "string" && input.lang !== "" ? input.lang : "en"
         const started = await begin(last?.sessionID ?? "", last?.directory ?? "", lang, true)
         if (started.ok !== true) return started
@@ -406,27 +512,42 @@ export function liveSessionPort(): SessionPort {
   }
 }
 
-const SHARED = Symbol.for("opencode-apex.voice-call")
-const sharedStore = (): CallStore => ((globalThis as Record<symbol, unknown>)[SHARED] ??= {}) as CallStore
+export const SHARED_KEY = Symbol.for("opencode-apex.voice-call")
+const sharedStore = (): CallStore => ((globalThis as Record<symbol, unknown>)[SHARED_KEY] ??= {}) as CallStore
 
-/** The session the person used last, from the live server (core/voice-call-brain.ts `lastActiveSession`). */
+/** The session the person used last, from the live server (core/voice-call-butler.ts `lastActiveSession`). */
 export async function liveLastSession(): Promise<{ sessionID: string; directory: string; title: string } | null> {
   const reply = await serverJson(helpersDirectory())("GET", "/api/session?parentID=null&archived=false&order=desc&limit=30")
   return reply && reply.status < 300 ? lastActiveSession(reply.body) : null
 }
 
-export function callHandlers(config?: () => VoiceConfig | null | undefined, changed?: () => void): WbHandlers {
+export interface LiveCallParts {
+  readonly persona?: PersonaPort
+  readonly vocab?: CallRpcDeps["vocab"]
+  readonly redact?: (text: string) => string | undefined
+  readonly callTool?: (active: boolean) => void
+}
+
+export function callHandlers(config?: () => VoiceConfig | null | undefined, changed?: () => void, parts: LiveCallParts = {}): WbHandlers {
   const settings = config ?? (() => undefined)
+  /** `voice.call.forcedOnScreen`: the permissions a guard rule forces to ask stay for the screen (the behaviour before 2.4.42). */
+  const forcedOnScreen = (): boolean => settings()?.call.forcedOnScreen === true
   return createCallHandlers({
     config: settings,
-    brain: (origin, lang) => {
-      const cfg = settings()?.call.brain
-      if (!cfg?.enabled) return null
-      return createBrain({ server: liveBrainServer(() => settings()?.call.brain.model ?? "tier:fast"), now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)) }, origin, lang)
+    butler: (origin, lang, hooks) => {
+      // The mode of the call was settled by `begin`: a window may pick another one than the setting.
+      return createButler(
+        { server: liveButlerServer(() => settings()?.call.butler.model ?? (settings()?.call.butler.agent ? undefined : "tier:fast"), undefined, undefined, () => settings()?.call.butler.agent, forcedOnScreen), now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), onFixes: hooks.onFixes, reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) },
+        origin,
+        lang,
+      )
     },
-    brainOn: () => settings()?.call.brain.enabled === true,
+    consent: (lang) => createConsent(liveButlerServer(() => undefined, undefined, undefined, undefined, forcedOnScreen), lang, { reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) }),
+    butlerOn: () => modeOf(settings()?.call.mode) === "butler",
     lastSession: liveLastSession,
     ...(changed ? { changed } : {}),
+    ...parts,
+    log: (line) => void process.stderr.write(`${line}\n`),
     daemon: callDaemonPort({ version: APEX_VERSION }),
     session: liveSessionPort(),
     shared: sharedStore(),
@@ -434,4 +555,15 @@ export function callHandlers(config?: () => VoiceConfig | null | undefined, chan
     now: Date.now,
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
   })
+}
+
+/** The call running in this process, if any (the tool of the session mode asks). */
+export const runningCall = (): Running | undefined => sharedStore().running
+
+/** A word the session says was mangled: the running call learns the pair. */
+export async function learnFix(said: string, meant: string): Promise<boolean> {
+  const call = runningCall()
+  if (!call || call.stopped) return false
+  const reply = await callDaemonPort({ version: APEX_VERSION }).post<{ ok?: boolean }>("vocab", { fixes: [{ said, meant }] }, false)
+  return reply?.ok === true
 }

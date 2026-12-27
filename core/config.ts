@@ -1052,7 +1052,7 @@ const ttsConfigSchema = z.preprocess(
 )
 
 // Voice calls (2.4.20): a live conversation with a voice model (OpenAI Realtime or GPT-Live), audio owned by the daemon.
-const callConfigSchema = z.object({
+const callObjectSchema = z.object({
   // Off by default, like the other 2.4.x additions. Needs voice.enabled too.
   enabled: z.boolean().default(false),
   // The voice model as providerID/modelID, as OpenCode lists it (provider `openai`, `realtime` protocol in opencode.json). apex reads its
@@ -1065,13 +1065,22 @@ const callConfigSchema = z.object({
   // The voice model's WHOLE prompt, replacing apex's own (`instructions` still follows it): text, or `file:/path`. It must still tell
   // the model to call `delegate` (docs/CONFIG.md has the built-in one to start from). Global config only.
   prompt: z.string().max(16_000).optional(),
-  // The functions of the voice model after `delegate` (which is always there). `hangUp` and `mute` act on the call itself; a custom tool
-  // is handed over like a delegation, naming the tool and its arguments: the brain (or the session) decides what it means. Realtime only:
+  // Who the voice talks to (2.4.42). "session": straight to the open session, no other agent. "butler": to the butler, an agent in its own
+  // session with no project that operates all the sessions. The window can pick one per call; this is the value of serie. Global config only.
+  mode: z.enum(["session", "butler"]).default("butler"),
+  // The voice model as an OpenCode agent (2.4.42): its prompt (personality, tone) and the tools it allows. Unset: apex's own prompt. Global config only.
+  agent: z.string().min(1).max(100).optional(),
+  // The functions of the voice model. `delegate` passes the request on (the butler or the session) and can be taken away; `hangUp` and `mute`
+  // act on the call itself; `opencode` names OpenCode tools the voice may run itself, only the ones the agent allows; a custom tool
+  // is handed over like a delegation, naming the tool and its arguments: the butler (or the session) decides what it means. Realtime only:
   // GPT-Live's client delegation has no function calling. Global config only.
   tools: z
     .object({
+      delegate: z.boolean().default(true),
       hangUp: z.boolean().default(false),
       mute: z.boolean().default(false),
+      // OpenCode tools the voice model may call (names as OpenCode lists them). Empty: none. A tool the agent does not allow is left out.
+      opencode: z.array(z.string().min(1).max(100)).max(24).default([]),
       custom: z
         .array(
           z.object({
@@ -1084,7 +1093,33 @@ const callConfigSchema = z.object({
         .max(12)
         .default([]),
     })
-    .default(() => ({ hangUp: false, mute: false, custom: [] })),
+    .default(() => ({ delegate: true, hangUp: false, mute: false, opencode: [], custom: [] })),
+  // Whoever receives a request (the butler, or the session in mode session) also gets the recent talk of the call since the last request, as
+  // unchecked context apart from the request (core/voice/chat.ts). Redacted; off: only the request. Global config only (it sends more text to models).
+  recentChat: z.boolean().default(true),
+  // How a permission is read out before the yes: brief (default): what it does, to what, in which session, and that the exact text is on the screen;
+  // full: also the command or file, shortened but with the dangerous part; notice: only that there is a permission on the screen.
+  permissionReading: z.enum(["brief", "full", "notice"]).default("brief"),
+  // A noise, a cough or a short "uh-huh" cuts the voice off; if no useful words follow, it goes on by itself from the sentence that was cut.
+  resumeAfterNoise: z.boolean().default(true),
+  // The permissions a guard rule forces to ask are answered by voice like any other (2.4.42), with a yes the code understands. On: they stay
+  // for the screen only, as before. Global config only.
+  forcedOnScreen: z.boolean().default(false),
+  // Free parameters of the voice server's session (speed, reasoning, noise_reduction, max_output_tokens...), merged into session.update as
+  // they are. What apex needs (type, the tools it manages, the audio formats) cannot be overridden. Global config only.
+  session: z.record(z.string(), z.unknown()).default({}),
+  // Words the voice should hear right (names, terms). `auto` adds terms of the open project and sessions, found by code, with no model.
+  vocabulary: z
+    .object({
+      terms: z.array(z.string().min(2).max(64)).max(64).default([]),
+      // Off by default: the reserved half of scripts/voice-vocab-eval.ts did not show a clear gain (docs/WORKBENCH.md#vocabulary).
+      auto: z.boolean().default(false),
+      // By-sound match of what was heard against the terms (0 to 1): from `sure` up it is handed over as a correction ("heard X, probably Y"),
+      // from `maybe` up as a doubt ("heard X, maybe Y?"), below nothing. Defaults measured in scripts/voice-vocab-eval.ts (core/voice/vocab.ts).
+      sure: z.number().min(0).max(1).default(0.87),
+      maybe: z.number().min(0).max(1).default(0.6),
+    })
+    .default(() => ({ terms: [], auto: false, sure: 0.87, maybe: 0.6 })),
   // The transcript of what you say, asked of the voice server (Realtime sends none unless asked). Global config only.
   transcription: z
     .object({
@@ -1105,12 +1140,21 @@ const callConfigSchema = z.object({
     .default(() => ({})),
   // PulseAudio/PipeWire source for the microphone (unset: the default; an echo-cancel source if you have one).
   source: z.string().optional(),
-  // The brain of the call: a hidden session with a fast model that decides what to do with what you say (ask, refuse, reword, send
-  // it to a session, open another, answer a permission after your yes, hang up). Off: requests go straight to the session.
+  // The butler of the call (2.4.42, ex super-orchestrator): an agent in its own session with no project that reads what you say and operates all
+  // the sessions (ask, refuse, reword, send to a session, open another, answer a permission after your yes, hang up). `agent` is an
+  // OpenCode agent whose model, prompt and tools it takes; unset: apex's own (apex-call). `model` as advisor.model: `tier:fast`, a
+  // providerID/modelID, or a list in order. Global config only.
+  butler: z
+    .object({
+      agent: z.string().min(1).max(100).optional(),
+      // Unset: the agent's own model when `agent` is set, else tier:fast.
+      model: z.union([z.string(), z.array(z.string())]).optional(),
+    })
+    .default(() => ({})),
+  // Old names, still read (2.4.42): `brain.enabled: false` is `mode: "session"`; `brain.model` is `butler.model`. The new keys win.
   brain: z
     .object({
       enabled: z.boolean().default(true),
-      // Like advisor.model: `tier:fast`, a providerID/modelID, or a list in order.
       model: z.union([z.string(), z.array(z.string())]).default("tier:fast"),
     })
     .default(() => ({ enabled: true, model: "tier:fast" })),
@@ -1119,6 +1163,20 @@ const callConfigSchema = z.object({
   // With work under way and nobody talking for this long, it hangs up and leaves the work running. 0: never.
   workMinutes: z.number().int().min(0).max(50).default(5),
 })
+
+/** The old keys of the call: `brain.enabled: false` → `mode: "session"`, `brain.model` → `butler.model`, unless the new ones are set. */
+function callCompat(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw
+  const call = raw as Record<string, unknown>
+  const brain = typeof call.brain === "object" && call.brain !== null ? (call.brain as Record<string, unknown>) : {}
+  const butler = typeof call.butler === "object" && call.butler !== null && !Array.isArray(call.butler) ? (call.butler as Record<string, unknown>) : {}
+  const out: Record<string, unknown> = { ...call }
+  if (call.mode === undefined && brain.enabled === false) out.mode = "session"
+  if (butler.model === undefined && brain.model !== undefined) out.butler = { ...butler, model: brain.model }
+  return out
+}
+
+const callConfigSchema = z.preprocess(callCompat, callObjectSchema)
 
 const voiceConfigSchema = z.object({
   enabled: z.boolean().default(false),
@@ -1638,9 +1696,17 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "voice.call.source",
   "voice.call.brain.enabled",
   "voice.call.brain.model",
+  "voice.call.mode",
+  "voice.call.agent",
+  "voice.call.butler.agent",
+  "voice.call.butler.model",
+  "voice.call.session",
+  "voice.call.forcedOnScreen",
+  "voice.call.recentChat",
   // What the voice model is told, may call and is asked to transcribe decides what the call can do and what is sent: global only.
   "voice.call.prompt",
   "voice.call.tools",
+  "voice.call.vocabulary",
   "voice.call.transcription",
   "voice.call.turnDetection",
   "usage.dbPath",

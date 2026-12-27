@@ -11,7 +11,7 @@ import {
 } from "../core/voice/call"
 import { langCode, HANG_UP_FUNCTION } from "../core/voice/call"
 import { callInstructions, doingOf, promptOf, speechOf, waitLine, withExtra } from "../core/voice/spoken"
-import { mouthInstructions } from "../core/voice/brain"
+import { mouthInstructions } from "../core/voice/butler"
 import { apexConfigSchema, isSensitiveConfigPath } from "../core/config"
 import { readFileSync } from "node:fs"
 import { publicTarget, resolveCallTarget, substitute, websocketBase } from "../core/voice/call-config"
@@ -148,7 +148,7 @@ console.log("delegation routing")
   check("names with underscores and products survive", speechOf("Usa voice_call y 3 * 4.", 900, "es") === "Usa voice_call y 3 * 4.")
   check("only code: it says where the result is, in the person's language", /pantalla/.test(speechOf("```sh\nls\n```", 900, "es")) && speechOf("", 900, "es") === "")
   check("the prompt carries the request first and how to answer for the ear", promptOf("  haz esto ", "es").startsWith("[Voice call] haz esto\n\n(Tu respuesta final se oirá") && /heard on a call/.test(promptOf("x", "en")))
-  check("the model's reading goes along as a hint", promptOf("mira la ram", "es", "Check RAM").includes("mira la ram\n\n(Transcrito de su voz. El asistente de voz entendió: Check RAM)"))
+  check("the model's reading goes along as a hint", promptOf("mira la ram", "es", "Check RAM").includes("mira la ram\n\n(Transcrito de su voz. El asistente de voz entendió: Check RAM."))
   check("wait lines: no repeated activity, permission is explicit, both languages", waitLine("es", "command", 0) === "Sigo con ello. Estoy ejecutando unos comandos." && waitLine("es", "command", 1, "command") === "Dame un momento más." && /permiso/.test(waitLine("es", "permission", 3)) && /permission/.test(waitLine("en", "permission", 3)))
   check("tool names map to what a person would say", doingOf("shell") === "command" && doingOf("read") === "reading" && doingOf("webfetch") === "web" && doingOf("apply_patch") === "editing" && doingOf("subagent") === "helper" && doingOf("foo") === "working")
   const sent = promptOf("haz esto", "es")

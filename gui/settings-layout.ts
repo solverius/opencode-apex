@@ -109,7 +109,7 @@ export const COMMON: ReadonlySet<string> = new Set([
   "idleCompact.mode", "idleCompact.afterMinutes", "swarm.compactionAgent",
   "plan.dependencies", "plan.recite", "plan.bar", "plan.closeCheck", "plan.checks",
   "voice.enabled", "voice.tts.model", "voice.tts.voice", "voice.tts.speed",
-  "voice.call.enabled", "voice.call.model", "voice.call.voice", "voice.call.brain.enabled", "voice.call.silenceSeconds", "voice.call.workMinutes",
+  "voice.call.enabled", "voice.call.model", "voice.call.mode", "voice.call.agent", "voice.call.butler.agent",
   "modules.hexTuning", "hexTuning.mode", "hexTuning.transcriber", "hostFlags.mode",
   "events.tools.enabled", "events.sources", "extras.astGrep.enabled",
   "shell.unbuffer", "shell.liveOutput.autoOpen",
@@ -120,7 +120,7 @@ export const COMMON: ReadonlySet<string> = new Set([
 /** Retired or deprecated keys: still accepted so old files validate, but they do nothing (core/config.ts warns about them). */
 export const RETIRED: ReadonlySet<string> = new Set([
   "cred.mobile.allowTyped", "advisor.hints.manyCallsThreshold", "modules.browser", "tour.model", "tour.demos.cred",
-  "advisor.learn.nudge.hidden", "advisor.learn.recall.embeddings.dim", "plan.minSteps",
+  "advisor.learn.nudge.hidden", "advisor.learn.recall.embeddings.dim", "plan.minSteps", "voice.call.brain.enabled", "voice.call.brain.model",
 ])
 
 /** Keys of the deprecated browser module and of the retired credential-use server: deprecated as a whole. */
@@ -134,7 +134,7 @@ export const MODULE_DEFAULT_ON: ReadonlySet<string> = new Set([
 /** Model keys of the helper agents: pick from the models OpenCode lists, or type `providerID/modelID`, `tier:fast` or a comma-separated fallback list. */
 export const CHAT_MODEL_KEYS: ReadonlySet<string> = new Set([
   "advisor.model", "advisor.librarian.model", "swarm.tiers.orchestrator", "swarm.tiers.fast", "swarm.tiers.specialist",
-  "swarm.tiers.deep", "swarm.tiers.vision", "tour.model", "voice.call.brain.model", "hexTuning.model",
+  "swarm.tiers.deep", "swarm.tiers.vision", "tour.model", "voice.call.butler.model", "hexTuning.model",
 ])
 
 /** Speech and transcription model keys: the picker lists what the `voice.models` RPC returns for the kind. */
@@ -150,7 +150,7 @@ export const LONG_TEXT_KEYS: ReadonlySet<string> = new Set([
 
 /** Keys whose value is structured JSON (objects, or lists of objects): edited in a multi-line code field that checks the JSON. */
 export const JSON_KEYS: ReadonlySet<string> = new Set([
-  "agents", "swarm.agents", "guard.agents", "grants.allow", "memory.sources", "voice.call.tools.custom",
+  "agents", "swarm.agents", "guard.agents", "grants.allow", "memory.sources", "voice.call.tools.custom", "voice.call.session",
   "advisor.related.groups", "advisor.related.extractors", "voice.tts.voices", "voice.tts.speeds",
 ])
 

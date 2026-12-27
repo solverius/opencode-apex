@@ -98,7 +98,7 @@ export function register(
 ): Effect.Effect<void, never, Scope.Scope> {
   return Effect.gen(function* () {
     activeWikiDir = options.wikiDir
-    // The call's brain reads the same memory (core/voice-call-memory.ts). Off with the memory module: the hook stays empty.
+    // The call's butler reads the same memory (core/voice-call-memory.ts). Off with the memory module: the hook stays empty.
     setCallMemory((input) => {
       const projects = readRecord(input.sessionID).projects ?? []
       return callMemoryText(options.wikiDir, { ...input, project: projects[projects.length - 1]?.directory ?? input.directory }, (text) => outboundRedact?.(text), options.extra?.())

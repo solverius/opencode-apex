@@ -541,7 +541,7 @@ export function attachVoice(ctx: WindowCtx, bridge?: CallBridge): void {
           })
         : null
       if (!readButton && !callButton) return null
-      return ui.row({ grow: 1000, justify: "end", align: "center" }, [readButton, callButton])
+      return ui.row({ grow: 1000, justify: "end", align: "center" }, [readButton, bridge?.callMode(sid) ?? null, callButton])
     },
   })
   let icon = newIcon()

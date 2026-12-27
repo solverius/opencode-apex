@@ -6,11 +6,15 @@
  * the body, the audio, what was said or a key.
  */
 
+import { appendFileSync, mkdirSync } from "node:fs"
 import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { daemonHome } from "./shared.js"
 import { homedir } from "node:os"
 import { loadApexConfig } from "../core/config.js"
 import { resolveCallTarget } from "../core/voice/call-config.js"
-import { createCallManager, liveSocket, pulseAudio, type CallConfig, type CallManager } from "./call.js"
+import { createCallManager, liveSocket, pulseAudio, type CallConfig, type CallContext, type CallManager, type VocabStats } from "./call.js"
+import type { ToolDef } from "../core/voice/call.js"
 import type { RouteReply } from "./routes.js"
 
 const CALL_PREFIX = "/workbench/voice/call/"
@@ -32,7 +36,7 @@ async function serverCallConfig(): Promise<CallConfig> {
   const { config } = await loadApexConfig({ projectDir: homedir(), home: homedir(), env: process.env })
   const call = config.voice.call
   const prompt = call.prompt === undefined ? undefined : await promptOf(call.prompt)
-  const value: CallConfig = { enabled: config.voice.enabled && call.enabled, model: call.model, brain: call.brain.enabled, silenceMs: call.silenceSeconds * 1000, workMs: call.workMinutes * 60_000, ...(call.voice ? { voice: call.voice } : {}), ...(call.instructions ? { instructions: call.instructions } : {}), ...(prompt !== undefined ? { prompt } : {}), tools: call.tools, transcription: call.transcription, ...(call.turnDetection.type ? { turnDetection: call.turnDetection } : {}), ...(call.source ? { source: call.source } : {}) }
+  const value: CallConfig = { enabled: config.voice.enabled && call.enabled, model: call.model, butler: call.mode === "butler", resumeAfterNoise: call.resumeAfterNoise, session: call.session, vocabulary: call.vocabulary, silenceMs: call.silenceSeconds * 1000, workMs: call.workMinutes * 60_000, ...(call.voice ? { voice: call.voice } : {}), ...(call.instructions ? { instructions: call.instructions } : {}), ...(prompt !== undefined ? { prompt } : {}), tools: call.tools, transcription: call.transcription, ...(call.turnDetection.type ? { turnDetection: call.turnDetection } : {}), ...(call.source ? { source: call.source } : {}) }
   callSource = { value, until: Date.now() + CALL_CONFIG_TTL_MS }
   return value
 }
@@ -51,12 +55,38 @@ async function promptOf(value: string): Promise<string | undefined> {
   }
 }
 
+/** One line of counters per call that used the vocabulary, in the daemon's folder: local, no text of the call, no terms (docs/WORKBENCH.md). */
+function recordVocabulary(stats: VocabStats): void {
+  try {
+    const home = daemonHome()
+    mkdirSync(home, { recursive: true })
+    appendFileSync(join(home, "voice-vocabulary.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...stats })}\n`)
+  } catch {
+    // a log that cannot be written is not worth a failed call
+  }
+}
+
 const callManager = (): CallManager =>
-  (liveCall ??= createCallManager({ config: serverCallConfig, warn: (text) => void process.stderr.write(`${text}\n`), resolve: (ref) => resolveCallTarget(ref), audio: pulseAudio, socket: liveSocket, now: Date.now }))
+  (liveCall ??= createCallManager({ config: serverCallConfig, record: recordVocabulary, warn: (text) => void process.stderr.write(`${text}\n`), resolve: (ref) => resolveCallTarget(ref), audio: pulseAudio, socket: liveSocket, now: Date.now }))
 
 /** Hangs up the call, if one runs (the daemon's shutdown and 'exit' handler call it). */
 export function stopCall(): void {
   liveCall?.stop()
+}
+
+/** The context of a call as the plugin sends it, cut down to what the daemon takes: sizes and shapes are checked again in daemon/call.ts. */
+function contextOf(value: unknown): CallContext | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const raw = value as Record<string, unknown>
+  const mode = raw.mode === "session" || raw.mode === "butler" ? raw.mode : undefined
+  const persona = typeof raw.persona === "object" && raw.persona !== null ? (raw.persona as Record<string, unknown>) : undefined
+  const tools = persona && Array.isArray(persona.tools) ? persona.tools.filter((t): t is ToolDef => typeof t === "object" && t !== null && typeof (t as ToolDef).name === "string" && typeof (t as ToolDef).description === "string" && typeof (t as ToolDef).parameters === "object").slice(0, 24).map((t) => ({ type: "function" as const, name: t.name, description: t.description.slice(0, 400), parameters: t.parameters })) : undefined
+  const terms = Array.isArray(raw.terms) ? raw.terms.filter((t): t is string => typeof t === "string").slice(0, 64) : undefined
+  return {
+    ...(mode ? { mode } : {}),
+    ...(persona ? { persona: { ...(typeof persona.prompt === "string" ? { prompt: persona.prompt.slice(0, 16_000) } : {}), ...(tools ? { tools } : {}) } } : {}),
+    ...(terms ? { terms } : {}),
+  }
 }
 
 /** `/workbench/voice/call/<action>`. Replies carry fixed text only: never the key, the URL or what was said. */
@@ -66,7 +96,7 @@ async function callRoute(call: CallManager, action: string, body: Record<string,
       case "status":
         return { status: 200, body: await call.status() }
       case "start":
-        return { status: 200, body: await call.start({ lang: typeof body.lang === "string" ? body.lang : "en" }) }
+        return { status: 200, body: await call.start({ lang: typeof body.lang === "string" ? body.lang : "en", context: contextOf(body.context) }) }
       case "stop":
         call.stop()
         return { status: 200, body: { ok: true } }
@@ -79,6 +109,16 @@ async function callRoute(call: CallManager, action: string, body: Record<string,
         const text = typeof body.text === "string" ? body.text.slice(0, 4000) : ""
         return { status: 200, body: { ok: id !== "" && call.result(id, text) } }
       }
+      case "toolresult": {
+        const id = typeof body.id === "string" ? body.id : ""
+        const text = typeof body.text === "string" ? body.text.slice(0, 4000) : ""
+        return { status: 200, body: { ok: id !== "" && call.toolResult(id, text) } }
+      }
+      case "vocab": {
+        const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string").slice(0, 32) : [])
+        const fixes = (Array.isArray(body.fixes) ? body.fixes : []).slice(0, 16).flatMap((f: unknown) => (typeof f === "object" && f !== null && typeof (f as { said?: unknown }).said === "string" && typeof (f as { meant?: unknown }).meant === "string" ? [{ said: (f as { said: string }).said, meant: (f as { meant: string }).meant }] : []))
+        return { status: 200, body: { ok: call.vocabulary({ terms: list(body.terms), fixes }) } }
+      }
       case "progress": {
         const id = typeof body.id === "string" ? body.id : ""
         const text = typeof body.text === "string" ? body.text.slice(0, 300) : ""
@@ -87,7 +127,8 @@ async function callRoute(call: CallManager, action: string, body: Record<string,
       case "say":
       case "bye": {
         const text = typeof body.text === "string" ? body.text.slice(0, 4000) : ""
-        return { status: 200, body: { ok: action === "bye" ? call.bye(text) : text !== "" && call.say(text) } }
+        const meta = { ...(typeof body.tag === "string" ? { tag: body.tag.slice(0, 40) } : {}), ...(typeof body.essential === "string" ? { essential: body.essential.slice(0, 600) } : {}), ...(typeof body.again === "string" ? { again: body.again.slice(0, 1200) } : {}) }
+        return { status: 200, body: { ok: action === "bye" ? call.bye(text) : text !== "" && call.say(text, meta) } }
       }
       default:
         return fail("unsupported", "unknown call action")

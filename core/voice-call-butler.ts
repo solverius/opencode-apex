@@ -1,6 +1,6 @@
 /**
- * The call's brain at work (2.4.26): a hidden session with no project (agent `apex-call`, no tools) that reads what the
- * person said and answers with what to say and what to do (core/voice/brain.ts). Here apex carries the actions out, over
+ * The call's butler at work (2.4.26): a hidden session with no project (agent `apex-call`, no tools) that reads what the
+ * person said and answers with what to say and what to do (core/voice/butler.ts). Here apex carries the actions out, over
  * the server's own HTTP API, and checks them: the model proposes, this file decides what is allowed.
  *
  *   - A permission is allowed only `once`, only after it was read out in this call, and only when the person's own words of
@@ -19,13 +19,16 @@ import { defaultStateFile, readState } from "./model-tiers.js"
 import { serverJson, type ServerJson } from "./ui-server.js"
 import { callHooks, type CallHooks, type CallMemoryInput } from "./voice-call-hooks.js"
 import { messagesOf, progressOf, settled } from "./voice/call.js"
-import { boardOf, BRAIN_AGENT_ID, callRecordOf, FORMAT_REMINDER, hangUpOf, isNo, isProse, isYes, openingOf, parseBrain, recentOf, REFUSAL, resumeOf, reviewQuestion, shortSay, TRY_IT_NOTE, turnOf, type BoardLine, type BrainAction, type BrainReply } from "./voice/brain.js"
+import { boardOf, BUTLER_AGENT_ID, callRecordOf, FORMAT_REMINDER, hangUpOf, isNo, isProse, isYes, verdictOf, openingOf, parseButler, recentOf, REFUSAL, resumeOf, reviewQuestion, shortSay, TRY_IT_NOTE, turnOf, type BoardLine, type ButlerAction, type ButlerReply } from "./voice/butler.js"
 import { risksOf } from "./voice/risk.js"
+import { isDelicate, readPermission, type Reading } from "./voice/permission-speech.js"
 import { speechOf } from "./voice/spoken.js"
 
+/** A yes to a permission counts for the last one read out and for this long after. */
+export const ASK_TTL_MS = 60_000
 const ASK_POLL_MS = 250
 const ASK_MAX_MS = 20_000
-/** Lookups come back to the brain before it speaks: this many model calls per turn at most. */
+/** Lookups come back to the butler before it speaks: this many model calls per turn at most. */
 const MAX_ROUNDS = 3
 /** Sessions at work at the same time in one call: each one spends on its own. */
 export const MAX_BUSY = 6
@@ -49,11 +52,11 @@ const HANG_ASK: readonly [string, string] = ["¿Cuelgo la llamada?", "Shall I ha
 const CONFIRMED_SAY: readonly [string, string] = ["Vale, lo mando.", "Okay, sending it."]
 const DONE_SAY: readonly [string, string] = ["Hecho.", "Done."]
 const FAILED_SAY: readonly [string, string] = ["No he podido hacerlo.", "I could not do it."]
-/** Said when an order was held back and the brain could not say it itself. */
+/** Said when an order was held back and the butler could not say it itself. */
 const HELD_SAY: readonly [string, string] = ["Esa orden necesita que me la confirmes antes. ¿La hago?", "That order needs your confirmation first. Shall I go ahead?"]
 
 /** The work, or `fallback` when it throws or takes longer than `ms` (real time: it bounds the live server, not the model). */
-async function soft<T>(work: (() => Promise<T>) | undefined, fallback: T, ms: number): Promise<T> {
+export async function soft<T>(work: (() => Promise<T>) | undefined, fallback: T, ms: number): Promise<T> {
   if (!work) return fallback
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -66,13 +69,15 @@ async function soft<T>(work: (() => Promise<T>) | undefined, fallback: T, ms: nu
 export interface Ask {
   readonly id: string
   readonly sessionID: string
-  /** One line for the brain. */
+  /** One line for the butler. */
   readonly line: string
   /** Only for the screen: a guard rule wants eyes on it. */
   readonly screenOnly?: boolean
+  /** A guard rule forced it to ask (2.4.42: it is read out and answered aloud like any other, but only with a yes the code understands). */
+  readonly forced?: boolean
 }
 
-export interface BrainServer {
+export interface ButlerServer {
   /** Creates the hidden session with the first free model. Null: it could not. */
   open(): Promise<string | null>
   prompt(sessionID: string, text: string): Promise<boolean>
@@ -102,12 +107,18 @@ export interface BrainServer {
   remove(sessionID: string): Promise<void>
 }
 
-export interface BrainDeps {
-  readonly server: BrainServer
+export interface ButlerDeps {
+  readonly server: ButlerServer
   readonly now: () => number
   readonly sleep: (ms: number) => Promise<void>
   /** Time the advisor has to review a risky order (default REVIEW_MS). */
   readonly reviewMs?: number
+  /** Words the butler is sure were mangled (its `heard` field): the call learns them. */
+  /** The redaction engine: the details of a permission are read out only through it. Undefined result: not read. */
+  readonly redact?: (text: string) => string | undefined
+  /** How a permission is read out: `brief` (default), `full`, or `notice` (voice.call.permissionReading). */
+  readonly reading?: () => Reading
+  readonly onFixes?: (fixes: readonly { readonly said: string; readonly meant: string }[]) => void
 }
 
 export interface Sent {
@@ -124,28 +135,37 @@ export interface TurnResult {
   /** Work handed to a session, already sent when it is here: the caller follows it. */
   readonly sent: readonly Sent[]
   readonly hangUp: boolean
-  /** The brain wants the results of `sent` back (`resume`) before anyone hears them. */
+  /** The butler wants the results of `sent` back (`resume`) before anyone hears them. */
   readonly then?: string
 }
 
-export interface Brain {
+export interface Butler {
   /** What the person said. `heard`: those are their own transcribed words; false: only the voice model's reading, which never allows a permission. Null: no usable answer. */
-  turn(words: string, reading: string, heard?: boolean): Promise<TurnResult | null>
+  turn(words: string, reading: string, heard?: boolean, hints?: readonly string[], chat?: readonly string[]): Promise<TurnResult | null>
   /** All the work of a turn with `then` is back (told with `done`): the next step. Null: no usable answer. */
   resume(then: string): Promise<TurnResult | null>
   /** A session finished; `told`: the person already heard it. Costs no model call. */
   done(sessionID: string, spoken: string, told: boolean): void
   /** A session waits for the person. The spoken question, or null. Each one is asked once. */
   asks(sessionID: string): Promise<string | null>
+  /** What the last permission question said first, and the short form to say again (essentials and the question). */
+  lastAsk?(): { essential: string; again: string } | undefined
+  /** The question about a permission was cut off by something that was no answer, before the essentials were heard and with the request not on view: it counts as not read. */
+  unread?(): void
+  /** The question was cut off but the person has the request in front of them, or heard the essentials: a clear yes or no counts; anything else gets the essentials again. */
+  cutAsk?(): void
   /** A permission of that session is known and the person may answer it aloud (not screen-only). */
   canAnswer?(sessionID: string): boolean
   close(): void
 }
 
-export function createBrain(deps: BrainDeps, origin: { sessionID: string; directory: string }, lang: string): Brain {
+export function createButler(deps: ButlerDeps, origin: { sessionID: string; directory: string }, lang: string): Butler {
   const { server } = deps
   const news: string[] = []
-  const known = new Map<string, Ask & { kind: "permission" | "question"; told: boolean }>()
+  const known = new Map<string, Ask & { kind: "permission" | "question"; told: boolean; toldAt?: number; toldMs?: number }>()
+  /** The permission read out last: a yes counts for it alone, and only for ASK_TTL_MS. */
+  let lastTold = ""
+  let lastRead: { essential: string; again: string } | undefined
   const board = new Map<string, BoardLine>()
   const jobs = new Map<string, number>()
   /**
@@ -153,7 +173,7 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
    * `soft`: the only risk is that the words touch credentials (an order that reads); those wait a few turns for a yes and
    * take a mangled one. Orders that delete, publish, spend or send wait for the very next turn and need the word itself.
    */
-  const held = new Map<string, { id: string; turn: number; reason: string; action: BrainAction; soft: boolean; line: string }>()
+  const held = new Map<string, { id: string; turn: number; reason: string; action: ButlerAction; soft: boolean; line: string }>()
   const live = (h: { turn: number; soft: boolean }): boolean => turnNo - h.turn <= (h.soft ? SOFT_HOLD_TURNS : 1)
   /** The person's own recent words, for the advisor: what they asked, in their words. */
   const asked: string[] = []
@@ -179,7 +199,7 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
     return next
   }
 
-  async function ask(text: string, again = true): Promise<BrainReply | null> {
+  async function ask(text: string, again = true): Promise<ButlerReply | null> {
     if (session === null || closed || !(await server.prompt(session, text))) return null
     const until = deps.now() + ASK_MAX_MS
     let last = ""
@@ -188,8 +208,11 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
       await deps.sleep(ASK_POLL_MS)
       const progress = progressOf(messagesOf(await server.messages(session)), text)
       if (progress.text !== "" && !progress.running) {
-        const reply = parseBrain(progress.text)
-        if (reply) return reply
+        const reply = parseButler(progress.text)
+        if (reply) {
+          if (reply.fixes) deps.onFixes?.(reply.fixes)
+          return reply
+        }
         if (progress.idleAfter && isProse(progress.text)) {
           if (again && !progress.text.includes("?")) return ask(FORMAT_REMINDER, false)
           return { say: speechOf(progress.text, 800, lang), actions: [] }
@@ -240,10 +263,10 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
   /**
    * Risky orders only (core/voice/risk.ts): the advisor reviews them once before they go out. An order is held back when the
    * advisor objects, does not answer in time, or is off; it goes out only when the person's words of the turn after the hold
-   * are a clear yes and the brain confirms it by id (or repeats that very order). Null: carry it out. Ordinary orders never get here with a risk, so
+   * are a clear yes and the butler confirms it by id (or repeats that very order). Null: carry it out. Ordinary orders never get here with a risk, so
    * they never wait. In a plan step nobody spoke (`words` is ""): a held order stays held.
    */
-  async function gate(action: BrainAction, kind: string, where: string, text: string, words: string): Promise<{ line: string; look: true } | null> {
+  async function gate(action: ButlerAction, kind: string, where: string, text: string, words: string): Promise<{ line: string; look: true } | null> {
     const risks = risksOf(text)
     if (risks.length === 0) return null
     const key = orderKey(kind, where, text)
@@ -274,8 +297,8 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
     return { line: heldLine(id, risks, reason), look: true }
   }
 
-  /** Carries one action out. The line for the brain; `sent` when a session got work; `look` when the brain must read it now. */
-  async function act(action: BrainAction, words: string): Promise<{ line: string; sent?: Sent; look?: boolean; hangUp?: boolean }> {
+  /** Carries one action out. The line for the butler; `sent` when a session got work; `look` when the butler must read it now. */
+  async function act(action: ButlerAction, words: string): Promise<{ line: string; sent?: Sent; look?: boolean; hangUp?: boolean }> {
     const target = "session" in action && action.session ? action.session : origin.sessionID
     if (target === "" && (action.type === "send" || action.type === "watch" || action.type === "model")) return { line: "[failed] this call has no session of its own: name the session (see [sessions]) or open one with new_session", look: true }
     switch (action.type) {
@@ -313,7 +336,7 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
       case "model": {
         if (!(await server.models(action.model)).includes(action.model)) return { line: `[failed] there is no model ${action.model}`, look: true }
         if (!(await server.setModel(target, action.model))) return { line: `[failed] the model of ${target} did not change`, look: true }
-        // Accepted is not changed: read it back, and let the brain speak only after it knows.
+        // Accepted is not changed: read it back, and let the butler speak only after it knows.
         const now = server.modelOf ? await soft(() => server.modelOf!(target), null, OPENING_EXTRA_MS) : null
         const base = (ref: string): string => ref.split("#")[0]!
         if (now === null) return { line: `[done] ${target} was told to use ${action.model}, but apex could not read it back: say you asked for the change, not that it changed`, look: true }
@@ -338,10 +361,22 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
         const p = known.get(action.id)
         if (!p || p.kind !== "permission" || !p.told) return { line: `[failed] no permission ${action.id} was read out to the person`, look: true }
         if (action.allow && p.screenOnly) return { line: "[failed] that permission is only for the screen", look: true }
-        if (action.allow && !isYes(words)) return { line: "[failed] the person's words are not a clear yes: ask again", look: true }
+        if (action.allow) {
+          // A yes the code understands. When it cannot tell (another language, a mangled word) the butler's judgement of the person's own
+          // words counts only for an ordinary permission, in the turn right after it was read out; never when the code sees a doubt, a
+          // condition or a no, and never for what risks.ts marks.
+          if (lastTold !== p.id || deps.now() - (p.toldMs ?? 0) > ASK_TTL_MS) return { line: "[failed] a yes counts only for the last permission read out, and only for a minute: ask it again", look: true }
+          const verdict = verdictOf(words)
+          const judged = verdict === "unknown" && words !== "" && !isDelicate(p.line, p.forced === true) && p.toldAt !== undefined && turnNo === p.toldAt + 1
+          if (verdict !== "yes" && !judged) return { line: "[failed] the person's words are not a clear yes: ask again, with the question that says what it does and how to answer", look: true }
+        }
         const stop = action.allow ? await gate(action, "permission", p.id, p.line, words) : null
         if (stop) return stop
-        if (!(await server.allow(p.sessionID, p.id, action.allow))) return { line: "[failed] that permission is no longer waiting", look: true }
+        if (!(await server.allow(p.sessionID, p.id, action.allow))) {
+          known.delete(p.id)
+          // Answered on the screen first (or gone): not an error, the person just hears that it is settled.
+          return { line: "[done] that permission was already answered, probably on the screen: tell the person it is settled", look: true }
+        }
         known.delete(p.id)
         return { line: `[done] permission ${action.allow ? "allowed once" : "denied"}` }
       }
@@ -367,7 +402,7 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
     }
   }
 
-  /** One answer of the brain carried out, lookups included. `words` is "" when nobody spoke. */
+  /** One answer of the butler carried out, lookups included. `words` is "" when nobody spoke. */
   const run = (words: string, prompt: () => string, heard = true): Promise<TurnResult | null> =>
       inTurn(async () => {
         await ready
@@ -418,7 +453,7 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
         }
         heldNow = false
         let reply = await ask(prompt())
-        // A refusal the brain cannot back up: sessions can try more than it sees.
+        // A refusal the butler cannot back up: sessions can try more than it sees.
         if (reply && words !== "" && heard && reply.actions.length === 0 && REFUSAL.test(reply.say)) reply = (await ask(TRY_IT_NOTE, false)) ?? reply
         for (let round = 1; reply; round++) {
           then = reply.then ?? then
@@ -464,7 +499,7 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
   }
 
   return {
-    turn: (words, reading, spoken = true) => run(spoken ? words : "", () => turnOf(words, reading, heard(), spoken), spoken),
+    turn: (words, reading, spoken = true, hints = [], chat = []) => run(spoken ? words : "", () => turnOf(words, reading, heard(), spoken, hints, chat), spoken),
     resume: (then) => run("", () => resumeOf(then, heard())),
 
     done(sessionID, spoken, told) {
@@ -486,14 +521,32 @@ export function createBrain(deps: BrainDeps, origin: { sessionID: string; direct
       for (const a of fresh) known.set(a.id, { ...a, told: false })
       return inTurn(async () => {
         await ready
-        const reply = await ask([...news.splice(0), ...fresh.map((a) => `[${a.kind}] id ${a.id}${a.screenOnly ? " (screen only)" : ""}, session ${a.sessionID}: ${a.line}`)].join("\n"))
-        if (!reply || reply.say === "") return null
+        const reply = await ask([...news.splice(0), ...fresh.map((a) => `[${a.kind}] id ${a.id}${a.screenOnly ? " (screen only)" : ""}${a.forced ? " (a guard rule asks)" : ""}, session ${a.sessionID}: ${a.line}`)].join("\n"))
+        // A permission that is delicate (what risk.ts marks, or a guard rule forced it to ask) is read by apex itself: what really runs, in which
+        // session, with no secret and the dangerous part kept. The butler's own words are only for the ordinary ones.
+        const delicate = fresh.find((a) => a.kind === "permission" && !a.screenOnly && isDelicate(a.line, a.forced === true))
+        const title = delicate ? ((await server.info(delicate.sessionID).catch(() => null))?.title ?? "") : ""
+        const first = fresh.find((a) => a.kind === "permission" && !a.screenOnly)
+        const read = first ? readPermission(lang, { line: first.line, sessionTitle: title || ((await server.info(first.sessionID).catch(() => null))?.title ?? ""), reading: deps.reading?.() ?? "brief", redact: deps.redact ?? (() => undefined) }) : undefined
+        if (read) lastRead = { essential: read.essential, again: read.again }
+        const spoken = delicate ? read?.spoken : undefined
+        if (!spoken && (!reply || reply.say === "")) return null
         // Actions are ignored here: nobody has answered yet.
-        for (const a of fresh) known.set(a.id, { ...a, told: true })
-        return reply.say
+        for (const a of fresh) known.set(a.id, { ...a, told: true, toldAt: turnNo, toldMs: deps.now() })
+        const last = [...fresh].reverse().find((a) => a.kind === "permission")
+        if (last) lastTold = last.id
+        return spoken ?? reply!.say
       })
     },
 
+    lastAsk: () => lastRead,
+    unread() {
+      for (const [id, a] of known) if (a.kind === "permission" && a.told) known.delete(id)
+      lastTold = ""
+    },
+    cutAsk() {
+      news.push("[note] your question about a permission was cut off by the person's voice. They may have the request on their screen: a clear yes or no from them counts for it. If their words are neither, say only the essentials again and ask, unless they say they already read it or ask you to skip it (then say nothing and wait); read it all again only if they ask.")
+    },
     canAnswer: (sessionID) => [...known.values()].some((a) => a.kind === "permission" && a.sessionID === sessionID && !a.screenOnly),
 
     close() {
@@ -545,7 +598,7 @@ export async function activeSessions(call: ServerJson): Promise<ReadonlySet<stri
 }
 
 /**
- * A directory without a project for the brain's session (2.4.30). OpenCode >= 2.6.0 has `POST /api/experimental/location/scratch`
+ * A directory without a project for the butler's session (2.4.30). OpenCode >= 2.6.0 has `POST /api/experimental/location/scratch`
  * (packages/protocol/src/groups/location.ts): when `experimental.no_project` is on it makes a persistent working directory of its
  * own (`<data>/scratch/<uuid>`, its own project key `scratch-<uuid>`); when it is off the server answers 403, on an older one 404.
  * The folder is made once per process and reused by the next calls, so nothing piles up. Undefined: use the helper directory.
@@ -564,7 +617,7 @@ export async function scratchDirectory(call: ServerJson): Promise<string | undef
 
 /**
  * The session a call from the keyboard shortcut starts in (2.4.32): the root session the person used last, from `GET /api/session`
- * (`parentID=null&archived=false`). Not apex's own hidden ones (metadata `apex…`: call brain, advisor, librarian, tour, forks).
+ * (`parentID=null&archived=false`). Not apex's own hidden ones (metadata `apex…`: call butler, advisor, librarian, tour, forks).
  * Most recent `time.updated` first. Null: none.
  */
 export function lastActiveSession(body: unknown): { sessionID: string; directory: string; title: string } | null {
@@ -589,7 +642,7 @@ export function projectLines(body: unknown, query: string, max = 10): string[] {
     .map((p) => p.line)
 }
 
-export function liveBrainServer(model: () => string | readonly string[], json: (directory: string) => ServerJson = serverJson, hooks: () => CallHooks = callHooks): BrainServer {
+export function liveButlerServer(model: () => string | readonly string[] | undefined, json: (directory: string) => ServerJson = serverJson, hooks: () => CallHooks = callHooks, agent: () => string | undefined = () => undefined, forcedOnScreen: () => boolean = () => false): ButlerServer {
   const home = helpersDirectory()
   const call = json(home)
   const ok = (reply: { status: number } | null): boolean => !!reply && reply.status < 300
@@ -641,21 +694,28 @@ export function liveBrainServer(model: () => string | readonly string[], json: (
     async open() {
       ensureHelperDirectory(home)
       const learned = readState(defaultStateFile())
-      const ref = chooseAdvisorModel(advisorCandidates(model(), learned), learned, 0)
+      const wanted = model()
+      // No model named and an agent of the person's: the agent's own model applies.
+      const ref = wanted === undefined ? undefined : chooseAdvisorModel(advisorCandidates(wanted, learned), learned, 0)
       // No project when OpenCode offers it (see scratchDirectory); the helper directory otherwise, and when the first try fails.
       const scratch = await scratchDirectory(call).catch(() => undefined)
+      const own = agent()
       let id = ""
-      for (const directory of scratch ? [scratch, home] : [home]) {
-        const reply = await call("POST", "/api/session", {
-          title: "apex · call",
-          agent: BRAIN_AGENT_ID,
-          location: { directory },
-          metadata: { apexCall: true },
-          // On top of the agent's own: a person's global `allow` must not hand it tools.
-          permissions: [{ action: "*", resource: "*", effect: "deny" }],
-          ...(ref ? { model: modelRef(ref) } : {}),
-        })
-        id = ok(reply) ? text((reply!.body as { data?: Obj } | null)?.data?.id) : ""
+      // The person's agent first, then apex's own: a name OpenCode does not know must not leave the call without a butler.
+      for (const name of own ? [own, BUTLER_AGENT_ID] : [BUTLER_AGENT_ID]) {
+        for (const directory of scratch ? [scratch, home] : [home]) {
+          const reply = await call("POST", "/api/session", {
+            title: "apex · call",
+            agent: name,
+            location: { directory },
+            metadata: { apexCall: true },
+            // The default agent has no tools; a person's agent keeps its own permissions (and the guard's).
+            ...(name === BUTLER_AGENT_ID ? { permissions: [{ action: "*", resource: "*", effect: "deny" }] } : {}),
+            ...(ref && (name === BUTLER_AGENT_ID || wanted !== undefined) ? { model: modelRef(ref) } : {}),
+          })
+          id = ok(reply) ? text((reply!.body as { data?: Obj } | null)?.data?.id) : ""
+          if (id !== "") break
+        }
         if (id !== "") break
       }
       if (id === "") return null
@@ -675,7 +735,8 @@ export function liveBrainServer(model: () => string | readonly string[], json: (
           id: text(p.id),
           sessionID: text(p.sessionID),
           line: `${text(p.action)}: ${cut(resources.join("; "), 500)}${text(p.message) ? ` (${cut(text(p.message), 300)})` : ""}`,
-          ...(wasForced(text(p.sessionID), text(p.action), resources) ? { screenOnly: true } : {}),
+          // A permission a guard rule forced to ask is read out and answered aloud like the others, unless `voice.call.forcedOnScreen` says screen only.
+          ...(wasForced(text(p.sessionID), text(p.action), resources) ? (forcedOnScreen() ? { screenOnly: true } : { forced: true }) : {}),
         }
       })
     },

@@ -25,6 +25,8 @@ export interface CallStatus {
   available: boolean
   name?: string
   protocol?: string
+  /** The mode of the setting: the window can pick the other one for one call. */
+  mode?: "session" | "butler"
   code?: string
   error?: string
 }
@@ -63,6 +65,7 @@ export function statusOf(out: unknown): CallStatus | null {
     available: out.available === true,
     ...(typeof out.name === "string" ? { name: out.name } : {}),
     ...(typeof out.protocol === "string" ? { protocol: out.protocol } : {}),
+    ...(out.mode === "session" || out.mode === "butler" ? { mode: out.mode } : {}),
     ...(typeof out.code === "string" ? { code: out.code } : {}),
     ...(typeof out.error === "string" ? { error: out.error } : {}),
   }

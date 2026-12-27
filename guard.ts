@@ -31,7 +31,7 @@ import { ASK_TOOL, SESSION_CARD_TOOL } from "./core/advisor-ask.js"
 import { markForcedAsk } from "./core/forced-ask.js"
 import { ADVICE_TOOL } from "./core/swarm-policy.js"
 import { ownedPIDs, rootOfSession } from "./core/plan-processes.js"
-import { BRAIN_AGENT_ID } from "./core/voice/brain.js"
+import { BUTLER_AGENT_ID } from "./core/voice/butler.js"
 import { defaultWikiDir, LIBRARIAN_AGENT_ID, LIBRARIAN_LEARN_TOOL, LIBRARIAN_REWRITE_TOOL, LIBRARIAN_STAGE_TOOL } from "./core/learn-librarian.js"
 import {
   decide,
@@ -101,8 +101,8 @@ export function createDefaultGuardConfig(wikiDir: string = defaultWikiDir()): Gu
           })),
         ),
       ],
-      // The brain of a voice call only answers text (core/voice-call-agent.ts).
-      [BRAIN_AGENT_ID]: [{ action: "*", effect: "deny", reason: "the call's brain has no tools: apex carries out what it decides", origin: "default" }],
+      // The butler of a voice call only answers text (core/voice-call-agent.ts).
+      [BUTLER_AGENT_ID]: [{ action: "*", effect: "deny", reason: "the call's butler has no tools: apex carries out what it decides", origin: "default" }],
       // Agentes de trabajo: consultar al advisor y leer una ficha (ambas solo leen o preguntan).
       "*": [
         { action: ASK_TOOL, effect: "allow", origin: "default" },
