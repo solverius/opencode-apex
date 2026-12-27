@@ -9,7 +9,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawn } from "node:child_process"
-import { bundleHelper, sourceFile } from "../scripts/build-call-helper.mjs"
 import { HELPER_SOURCE } from "../gui/call-helper-source"
 import { parseEvent, lineSplitter, type HelperEvent } from "../core/voice/helper-protocol"
 
@@ -33,6 +32,9 @@ async function until(cond: () => boolean, ms = 8000): Promise<boolean> {
   }
   return cond()
 }
+
+const builder = "../scripts/build-call-helper.mjs"
+const { bundleHelper, sourceFile } = (await import(builder)) as { bundleHelper: () => Promise<string>; sourceFile: (code: string) => string }
 
 console.log("the bundle")
 {

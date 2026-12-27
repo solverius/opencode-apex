@@ -348,6 +348,10 @@ export const UI_RPC_DEFINITION = {
     "call.mute": { input: ANY, output: ANY },
     /** `{}` → `{ ok }`. */
     "call.stop": { input: ANY, output: ANY },
+    /** `{ sessionID?, directory?, lang, mode?, sameMachine?, pump?, servers? }` → `{ ok, helper: { lang, config, target, credential, context } }` or `{ error, code }`: a call the Desktop app makes (the helper runs on its computer; `target` carries a temporary credential unless the policy allows the key). */
+    "call.remote.start": { input: ANY, output: ANY },
+    /** `{ state?, answers?, servers? }` → `{ commands, relays, active }`: the app reports its helper and takes what the server tells it (core/voice-call-remote.ts). */
+    "call.remote.sync": { input: ANY, output: ANY },
     /** `{ lang? }` → `{ ok, action: "started" | "stopped", sessionID?, title? }` or `{ error, code }`: the keyboard shortcut (`apex-call`); starts for the last active session with no window, or hangs up. */
     "call.toggle": { input: ANY, output: ANY },
   },
