@@ -34,6 +34,7 @@ const ID = /^[A-Za-z0-9_.-]{1,120}$/
 export interface FederationDeps {
   /** Builds the full butler server of another server of the app, over requests that go through the app. */
   readonly make: (json: (directory: string) => ServerJson) => ButlerServer
+  /** The app allows this butler to reach the others and this server does not refuse. */
   readonly crossServer: () => boolean
   /** The butler's own helper folder: it does not exist on another server, so it is not sent there. */
   readonly helperFolder?: () => string

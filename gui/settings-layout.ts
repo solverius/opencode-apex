@@ -160,9 +160,10 @@ export const JSON_KEYS: ReadonlySet<string> = new Set([
   "advisor.related.groups", "advisor.related.extractors", "voice.tts.voices", "voice.tts.speeds",
 ])
 
-/** Union keys that are really a short list of choices: `extras.credentialUse.enabled` is true, false or "auto". */
+/** Keys that are really a short list of choices: `extras.credentialUse.enabled` is true, false or "auto"; `voice.call.crossServer` means something else unset. */
 export const UNION_CHOICES: Readonly<Record<string, readonly (boolean | string)[]>> = {
   "extras.credentialUse.enabled": ["auto", true, false],
+  "voice.call.crossServer": [true, false],
 }
 
 /** The unit of a number key, from its name. Empty when the number is a plain count or a ratio. */

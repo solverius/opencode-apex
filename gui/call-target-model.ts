@@ -9,7 +9,7 @@
  *     still works: the helper talks to the session through the app and the settings come from the local apex. Without apex on either, no call.
  *   - A server that is down is reported, never replaced by another one: a call goes where the person is looking or nowhere.
  *   - The menu next to the button picks another butler (any server) or "this session" for one call.
- *   - A butler that is not on the session's server reaches the session through the app (the setting `crossServer`), naming the server.
+ *   - A butler that is not on the session's server reaches the session through the app, naming the server, when `mayCross` says so.
  */
 
 export type ServerState = "stopped" | "starting" | "auth" | "ready" | "failed" | "incompatible"
@@ -61,8 +61,8 @@ export interface TargetInput {
   /** `voice.call.mode`, or the selector of the window. */
   readonly mode: "session" | "butler"
   readonly choice?: Choice
-  /** `voice.call.crossServer`. */
-  readonly crossServer: boolean
+  /** Whether the butler of that server may reach the sessions of the others (`mayCross`). */
+  readonly crossServer: (host: string) => boolean
   /** The title of the session on screen, when known. */
   readonly title?: string
 }
@@ -97,7 +97,19 @@ export function speakable(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f<>{}[\]`"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40)
 }
 
-const LOCAL = "local"
+/** The app's own server: the one the person controls from this computer. */
+export const LOCAL = "local"
+
+/**
+ * Whether the butler of `host` may see and direct the sessions of the app's other servers (`voice.call.crossServer`). The person's own apex
+ * (the `local` server) decides: not written, only its own butler; `true`, the butler of any server; `false`, none. Another server's setting can
+ * only say no for its own butler, and a local apex that did not answer gives nobody else permission.
+ */
+export function mayCross(host: string, setting: (server: string) => boolean | undefined): boolean {
+  const mine = setting(LOCAL)
+  if (host === LOCAL) return mine !== false
+  return mine === true && setting(host) !== false
+}
 
 export function chooseTarget(input: TargetInput): Target {
   const byKey = new Map(input.servers.map((s) => [s.key, s]))
@@ -138,8 +150,8 @@ export function chooseTarget(input: TargetInput): Target {
 function butlerAt(host: ServerView, origin: Destination["origin"], input: TargetInput): Destination {
   // A session of another server is reached through the app; with that off the butler starts with no session of its own.
   const cross = origin !== undefined && origin.server !== host.key
-  const keep = !cross || input.crossServer
-  return { ok: true, mode: "butler", host: host.key, hostName: speakable(host.name), speakName: speakable(host.name), decider: "server", ...(origin && keep ? { origin } : {}), ...(cross && !input.crossServer ? { notice: "no-cross" as const } : {}) }
+  const reach = !cross || input.crossServer(host.key)
+  return { ok: true, mode: "butler", host: host.key, hostName: speakable(host.name), speakName: speakable(host.name), decider: "server", ...(origin && reach ? { origin } : {}), ...(!reach ? { notice: "no-cross" as const } : {}) }
 }
 
 function fallToLocal(missing: ServerView, local: ServerView | undefined, origin: Destination["origin"], input: TargetInput): Target {
@@ -212,7 +224,7 @@ export function noticeLine(locale: string, notice: Notice, serverName: string): 
     case "no-apex-session":
       return es ? `${serverName} no tiene apex: los permisos se responden en pantalla, no de palabra.` : `${serverName} has no apex: permissions are answered on the screen, not by voice.`
     default:
-      return es ? "Otro servidor: el mayordomo no ve la sesión abierta (voice.call.crossServer está apagado)." : "Another server: the butler cannot see the open session (voice.call.crossServer is off)."
+      return es ? "Otro servidor: este mayordomo no ve la sesión abierta. Lo decide voice.call.crossServer en tu apex local." : "Another server: this butler cannot see the open session. voice.call.crossServer in your local apex decides it."
   }
 }
 

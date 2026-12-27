@@ -191,7 +191,7 @@ console.log("decider server: the session of a server with apex")
   const { host, rpcs } = makeHost(w)
   let changes = 0
   const call = createDesktopCall(host, { changed: () => void changes++, handoff() {} })
-  const target = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1", directory: "/p" }, current: "local", servers: [local, bare], mode: "session", crossServer: true })
+  const target = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1", directory: "/p" }, current: "local", servers: [local, bare], mode: "session", crossServer: () => true })
   const dest = target as Destination
   const greeting = greetingLine("es", dest)
   const started = await call.start({ dest, lang: "es", greeting, crossServer: true })
@@ -228,7 +228,7 @@ console.log("decider helper: a session of a server with no apex, through the app
   const w = world()
   const { host, requests, rpcs } = makeHost(w)
   const call = createDesktopCall(host, { changed() {}, handoff() {} })
-  const dest = chooseTarget({ route: { kind: "session", server: bare.key, sessionId: "ses_b", directory: "/b" }, current: bare.key, servers: [local, bare], mode: "session", crossServer: true }) as Destination
+  const dest = chooseTarget({ route: { kind: "session", server: bare.key, sessionId: "ses_b", directory: "/b" }, current: bare.key, servers: [local, bare], mode: "session", crossServer: () => true }) as Destination
   check("the destination is the helper's own decider with the local settings", dest.decider === "helper" && dest.host === "local" && dest.notice === "no-apex-session")
   const started = await call.start({ dest, lang: "es", greeting: greetingLine("es", dest), crossServer: true })
   check("it starts", started.ok, started)
@@ -254,7 +254,7 @@ console.log("failures")
 {
   await flow()
   const w = world()
-  const dest = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1" }, current: "local", servers: [local, bare], mode: "session", crossServer: true }) as Destination
+  const dest = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1" }, current: "local", servers: [local, bare], mode: "session", crossServer: () => true }) as Destination
   const silent = createDesktopCall(makeHost(w, { rpc: async () => undefined }).host, { changed() {}, handoff() {} })
   const r1 = await silent.start({ dest, lang: "en", crossServer: true })
   check("a server that does not answer: a clear code, nothing running", !r1.ok && r1.code === "daemon" && !silent.active(), r1)

@@ -310,7 +310,7 @@ async function main() {
     console.log("2. una sesión del servidor A, modo sesión")
     const sesA = await newSession(A, dirA)
     check("una sesión real en A", typeof sesA === "string" && sesA.startsWith("ses"), sesA)
-    const destA = chooseTarget({ route: { kind: "session", server: "local", sessionId: sesA, directory: dirA }, current: "local", servers, mode: "session", crossServer: true }) as Destination
+    const destA = chooseTarget({ route: { kind: "session", server: "local", sessionId: sesA, directory: dirA }, current: "local", servers, mode: "session", crossServer: () => true }) as Destination
     const callA = createDesktopCall(host, { changed() {}, handoff() {} })
     const startedA = await callA.start({ dest: destA, lang: "es", greeting: greetingLine("es", destA), crossServer: true })
     check("la llamada arranca", startedA.ok, startedA)
@@ -334,7 +334,7 @@ async function main() {
     console.log("3. una sesión de un servidor sin apex (B), a través de la app")
     received.length = 0
     const sesB = await newSession(B, dirB)
-    const destB = chooseTarget({ route: { kind: "session", server: "bare", sessionId: sesB, directory: dirB }, current: "bare", servers, mode: "session", crossServer: true }) as Destination
+    const destB = chooseTarget({ route: { kind: "session", server: "bare", sessionId: sesB, directory: dirB }, current: "bare", servers, mode: "session", crossServer: () => true }) as Destination
     check("el destino: el ayudante decide solo, la configuración viene del apex local", destB.ok && destB.decider === "helper" && destB.host === "local" && destB.notice === "no-apex-session", destB)
     const callB = createDesktopCall(host, { changed() {}, handoff() {} })
     const startedB = await callB.start({ dest: destB, lang: "es", greeting: greetingLine("es", destB), crossServer: true })
@@ -413,7 +413,7 @@ async function main() {
     received.length = 0
     requestsToB.length = 0
     const farSession = await newSession(B, dirB)
-    const destC = chooseTarget({ route: { kind: "session", server: "local", sessionId: sesA, directory: dirA }, current: "local", servers: [servers[0]!, { ...servers[1]! }], mode: "butler", crossServer: true }) as Destination
+    const destC = chooseTarget({ route: { kind: "session", server: "local", sessionId: sesA, directory: dirA }, current: "local", servers: [servers[0]!, { ...servers[1]! }], mode: "butler", crossServer: () => true }) as Destination
     const callC = createDesktopCall(host, { changed() {}, handoff() {} })
     const startedC = await callC.start({ dest: destC, lang: "es", crossServer: true })
     check("la llamada con el mayordomo arranca", startedC.ok, startedC)

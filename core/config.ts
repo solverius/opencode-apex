@@ -1106,8 +1106,9 @@ const callObjectSchema = z.object({
   confirm: z.boolean().default(false),
   // Say a short greeting a moment after the call connects, naming who answers ("Aló, mayordomo de X, dime"). Skipped when the person speaks first.
   greeting: z.boolean().default(true),
-  // The butler may reach the sessions of the other servers of the open app, naming the server; their own permissions apply there. Global config only.
-  crossServer: z.boolean().default(true),
+  // Whether a butler may reach the sessions of the other servers of the open app, naming the server; their own permissions apply there. Not
+  // written: only the butler of the app's own server (`local`). true, in the local apex: the butler of any server. false: none. Global config only.
+  crossServer: z.boolean().optional(),
   // Free parameters of the voice server's session (speed, reasoning, noise_reduction, max_output_tokens...), merged into session.update as
   // they are. What apex needs (type, the tools it manages, the audio formats) cannot be overridden. Global config only.
   session: z.record(z.string(), z.unknown()).default({}),

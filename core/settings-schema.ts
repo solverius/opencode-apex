@@ -291,7 +291,7 @@ const DESCRIPTIONS: Record<string, string> = {
   "voice.call.desktop.credential": "The key the app may get. temporary: only a short-lived one the voice server gives; if it cannot, a call from another machine fails. any: the key itself.",
   "voice.call.confirm": "Ask before a call starts (\"Call this session?\"). Off: the call starts at once.",
   "voice.call.greeting": "A moment after the call connects, the voice says who answers, such as \"Aló, butler of my-server, go ahead\". It skips the greeting when you speak first.",
-  "voice.call.crossServer": "The butler reaches the sessions of the app's other servers, naming the server. Their own permissions apply there and a spoken yes never answers them.",
+  "voice.call.crossServer": "Which butler reaches the sessions of the app's other servers, with their own permissions. Not set: only your local server's. true: any server's. false: none.",
   "voice.call.session": "Free parameters of the voice server's session as JSON (speed, reasoning...). What apex needs cannot be set here. Realtime only.",
   "voice.call.vocabulary.terms": "Your own words (names, terms) the voice and the transcription should hear right. Sent as hints to the transcription and in the voice model's instructions.",
   "voice.call.vocabulary.auto": "Adds terms of the open project and sessions, found by code, and learns the ones the butler corrects. Off: no clear gain measured (docs/WORKBENCH.md).",

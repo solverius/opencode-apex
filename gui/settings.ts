@@ -708,7 +708,8 @@ export function attachSettings(ctx: WindowCtx): void {
           key: row.path,
           value: String(staged ?? ""),
           label: titleOf(row.path, locale()),
-          options: options.map((option) => ({ value: String(option.value), label: option.title })),
+          // Not written is a choice of its own when it has no default to show.
+          options: [...(row.default === null ? [{ value: "", label: say("notSet") }] : []), ...options.map((option) => ({ value: String(option.value), label: typeof option.value === "boolean" ? say(option.value ? "on" : "off") : option.title }))],
           onChange: (event) => pick(row, options.find((option) => String(option.value) === event.value)?.value ?? null),
         }),
       ])
