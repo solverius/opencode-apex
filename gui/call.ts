@@ -3,7 +3,7 @@
  * (drawn by gui/voice.ts through the bridge), and a drawer above the composer with the call's state.
  *
  * 2.4.42: the call is made by this app, on this computer (gui/call-desktop.ts): a helper this window starts holds the microphone, the
- * speakers and the socket to the voice server; the server whose butler (or session) decides is the one of the session on screen. The old
+ * speakers and the socket to the voice server; the server whose butler (or, in mode direct, session) decides is the one of the session on screen. The old
  * way below (the daemon of the server holds the audio) stays for a server with `voice.call.desktop.enabled: false`.
  *
  * Old way: the window holds no audio and no key: the daemon owns the microphone, the speakers and the socket to the voice server, and
@@ -22,12 +22,12 @@ import { onLanguage } from "./language"
 import ui from "@opencode/ui"
 import { RPC_ID } from "./cred-types"
 import { callWord, type CallWord } from "./call-text"
-import { clock, endedUnlessActive, errorLine, inCall, phaseWord, sameSnapshot, snapshotOf, statusOf, type CallSnapshot, type CallStatus } from "./call-model"
+import { aboutOf, clock, endedUnlessActive, errorLine, inCall, phaseWord, sameSnapshot, snapshotOf, statusOf, type CallAbout, type CallSnapshot, type CallStatus } from "./call-model"
 import type { CallBridge } from "./call-bridge"
 import { statusRetrySeconds } from "./voice-model"
 import { createDesktopCall, type DesktopCall, type DesktopHost, type ProcLike } from "./call-desktop"
 import { HELPER_HASH, HELPER_SOURCE } from "./call-helper-source"
-import { callingLine, onScreen, sameServers, serverName, chooseTarget, confirmLine, greetingLine, mayCross, menuItems, noticeLine, refusalLine, type Choice, type Destination, type ServerView, type Target } from "./call-target-model"
+import { callingLine, onScreen, sameServers, serverName, chooseTarget, confirmLine, greetingLine, mayCross, menuItems, noticeLine, refusalLine, type Choice, type Destination, type Mode, type ServerView, type Target } from "./call-target-model"
 
 type WindowCtx = Parameters<Parameters<typeof plugin.defineWindow>[0]>[0]
 type Obj = Record<string, unknown>
@@ -65,7 +65,12 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   let polling = false
   /** The mode picked in this window for the next call; unset: the setting's. */
   let chosen: "session" | "butler" | undefined
-  const modeNow = (): "session" | "butler" => chosen ?? ((statuses.get(currentKey() ?? "")?.status ?? status ?? statuses.get("local")?.status)?.mode === "session" ? "session" : "butler")
+  const modeNow = (): Mode => chosen ?? (statuses.get(currentKey() ?? "")?.status ?? status ?? statuses.get("local")?.status)?.mode ?? "butler"
+  /** What the butler of the running call looks after, when the call is not made by this window's helper (`call.state`). */
+  let daemonAbout: CallAbout | null = null
+  /** Picked in the selector during the call and not confirmed yet: shown at once, dropped if the server does not follow. */
+  let wanted: "session" | "global" | undefined
+  const aboutNow = (): CallAbout | null => (!calling() || starting ? null : desktopCall ? desktop.about() : daemonAbout)
   /** A start that failed before there was a call, shown in the drawer. */
   let message = ""
   let dismissed = false
@@ -80,6 +85,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     changed: () => {
       const d = desktop.snapshot()
       if (d) snap = d
+      settleScope(desktop.about())
       if (d && d.phase === "ended") {
         const ended = d
         if (!d.error) setTimeout(() => void (snap === ended && ((snap = null), changed.Fire())), FADE_MS)
@@ -99,6 +105,29 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   let notice = ""
   /** Who is being called, shown in the drawer while the call connects (same words as the greeting). */
   let callingText = ""
+
+  /** The server says what the call is about: the selector follows, and the drawer goes to the session it stayed in. */
+  function settleScope(about: CallAbout | null): void {
+    if (!about) return
+    if (about.scope === wanted) wanted = undefined
+    if (about.scope === "session" && about.sessionID !== "" && !anywhere) callSession = about.sessionID
+  }
+
+  const WANTED_MS = 8000
+  const okOf = (out: unknown): boolean => isObj(out) && out.ok === true
+  /** The selector during a call. The butler says the change aloud. */
+  async function changeScope(to: "session" | "global"): Promise<void> {
+    wanted = to
+    changed.Fire()
+    const route = App.Route()
+    const taken = desktopCall
+      ? await desktop.scope(to)
+      : okOf(outputOf(await Server.RpcAsync(RPC_ID, "call.scope", { scope: to, ...(to === "session" && route.kind === "session" && route.sessionId ? { sessionID: route.sessionId } : {}) }).catch(() => undefined)))
+    // It waits for the turn being carried out; if it never comes, the selector goes back to what is true.
+    if (taken) await new Promise<void>((done) => setTimeout(done, WANTED_MS))
+    if (wanted === to) wanted = undefined
+    changed.Fire()
+  }
 
   // A read can fail while apex loads: retried with the same growing pause as `voice.status` (gui/voice.ts).
   let failures = 0
@@ -200,6 +229,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
       snap = next
       callSession = typeof out.sessionID === "string" ? out.sessionID : ""
       anywhere = true
+      daemonAbout = aboutOf(out)
       // Not a call of this window's helper: mute and hang up go to the server.
       desktopCall = false
       dismissed = false
@@ -218,6 +248,12 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
         // Hung up while this read was on its way: the ended state stands.
         if (!calling()) break
         const next = endedUnlessActive(out, snapshotOf(out))
+        const about = aboutOf(out)
+        if (about && !desktopCall && (about.scope !== daemonAbout?.scope || about.sessionID !== daemonAbout.sessionID)) {
+          daemonAbout = about
+          settleScope(about)
+          changed.Fire()
+        }
         if (next) {
           if (!sameSnapshot(snap, next)) {
             snap = next
@@ -252,6 +288,8 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     if (bridge.reading()) bridge.stopReading()
     starting = true
     snap = null
+    daemonAbout = null
+    wanted = undefined
     message = ""
     dismissed = false
     callSession = sessionID
@@ -366,6 +404,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     if (bridge.reading()) bridge.stopReading()
     starting = true
     snap = null
+    wanted = undefined
     desktopCall = true
     callingText = callingLine(App.Locale(), dest)
     notice = dest.notice ? noticeLine(App.Locale(), dest.notice, dest.notice === "no-apex" || dest.notice === "no-apex-session" ? dest.speakName : dest.hostName) : ""
@@ -397,15 +436,24 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   }
 
   bridge.callActive = calling
-  bridge.callKey = () => `${usable()}:${calling()}:${callSession}:${anywhere}:${App.Locale()}:${modeNow()}:${menuOpen}`
+  bridge.callKey = () => `${usable()}:${calling()}:${callSession}:${anywhere}:${App.Locale()}:${modeNow()}:${wanted ?? aboutNow()?.scope ?? ""}:${menuOpen}`
   bridge.callMode = (sid) => {
-    if (!usable() || sid === "" || calling()) return null
+    if (!usable() || sid === "") return null
+    const items = [
+      { id: "session", label: say("modeSession") },
+      { id: "butler", label: say("modeGlobal") },
+    ]
+    if (calling()) {
+      const about = aboutNow()
+      // No butler (mode direct): nothing to pick.
+      if (!about) return null
+      return ui.segmented({ key: "apex-call-scope", items, value: (wanted ?? about.scope) === "session" ? "session" : "butler", onChange: (event) => void changeScope(event.value === "session" ? "session" : "global") })
+    }
+    // `direct` is a setting of the person's, not one of the buttons: the selector would undo it.
+    if (modeNow() === "direct") return null
     return ui.segmented({
       key: "apex-call-mode",
-      items: [
-        { id: "session", label: say("modeSession") },
-        { id: "butler", label: say("modeButler") },
-      ],
+      items,
       value: modeNow(),
       onChange: (event) => {
         chosen = event.value === "session" ? "session" : "butler"

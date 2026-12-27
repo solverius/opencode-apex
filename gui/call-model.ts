@@ -25,8 +25,8 @@ export interface CallStatus {
   available: boolean
   name?: string
   protocol?: string
-  /** The mode of the setting: the window can pick the other one for one call. */
-  mode?: "session" | "butler"
+  /** The mode of the setting: the window can pick session or butler for one call. */
+  mode?: "session" | "butler" | "direct"
   code?: string
   error?: string
   /** 2.4.42, from the server's settings: the app makes the call (default), asks first, greets, and whether a butler reaches other servers (absent: not written, see `mayCross`). */
@@ -74,7 +74,7 @@ export function statusOf(out: unknown): CallStatus | null {
     available: out.available === true,
     ...(typeof out.name === "string" ? { name: out.name } : {}),
     ...(typeof out.protocol === "string" ? { protocol: out.protocol } : {}),
-    ...(out.mode === "session" || out.mode === "butler" ? { mode: out.mode } : {}),
+    ...(out.mode === "session" || out.mode === "butler" || out.mode === "direct" ? { mode: out.mode } : {}),
     ...(typeof out.code === "string" ? { code: out.code } : {}),
     ...(typeof out.error === "string" ? { error: out.error } : {}),
     ...(typeof out.desktop === "boolean" ? { desktop: out.desktop } : {}),
@@ -85,6 +85,13 @@ export function statusOf(out: unknown): CallStatus | null {
     ...(typeof out.host === "string" && out.host !== "" ? { host: out.host.slice(0, 64) } : {}),
   }
 }
+
+/** What the butler of the running call looks after, and its session (`about` of the sync, or the `call.state` reply itself). Null: no butler, or not known. */
+export interface CallAbout {
+  scope: "session" | "global"
+  sessionID: string
+}
+export const aboutOf = (out: unknown): CallAbout | null => (isObj(out) && (out.scope === "session" || out.scope === "global") ? { scope: out.scope, sessionID: typeof out.sessionID === "string" ? out.sessionID : "" } : null)
 
 /** The word of a phase. */
 export function phaseWord(phase: CallPhase): CallWord {

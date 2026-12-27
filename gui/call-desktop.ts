@@ -1,10 +1,10 @@
 /**
  * A voice call made by the Desktop app (2.4.42; docs/WORKBENCH.md#voice-call): the part that is not drawing. It starts the helper on the person's
  * computer (`Process.Spawn`; it holds the microphone, the speakers and the socket to the voice server, and dies with the window), asks a server for
- * what the helper needs, and relays: what the helper hears goes to the server whose butler (or session decider) decides, what that answers goes back.
+ * what the helper needs, and relays: what the helper hears goes to the server whose butler (or, in mode direct, session decider) decides, what that answers goes back.
  *
  *   window ──stdin──▶ helper   start (with the credential: stdin only), result, say, bye, mute, stop…
- *   window ◀─stdout── helper   started, state (snapshot, requests of the voice), request (its own decider's session calls), ended
+ *   window ◀─stdout── helper   started, state (snapshot, requests of the voice), request (its own decider's session calls, mode direct), ended
  *   window ◀─RPC────▶ server   call.remote.start, then call.remote.sync every 300 ms: state up, commands and relays down
  *
  * No `@opencode/ui` and no host types here: the host is the small `DesktopHost` below, so a test runs all of it with a fake helper or the real
@@ -14,6 +14,7 @@
 import { HELPER_PROGRAMS, lineSplitter, parseEvent, type HelperEvent, type HelperSnapshot } from "./call-helper-link"
 import { helperAllowed, relayAllowed, relayBody, voiceUrlAllowed } from "./call-relay-policy"
 import { speakable, type Destination } from "./call-target-model"
+import { aboutOf, type CallAbout } from "./call-model"
 
 type Obj = Record<string, unknown>
 const isObj = (value: unknown): value is Obj => value !== null && typeof value === "object" && !Array.isArray(value)
@@ -109,6 +110,10 @@ export interface DesktopCall {
   snapshot(): HelperSnapshot | null
   /** Where the call is made (server key of the host) and what it is, once started. */
   destination(): Destination | null
+  /** What the butler looks after now; null: no butler. */
+  about(): CallAbout | null
+  /** The selector during the call. `session`: the one on the screen, or the call's own when it shows none. False: the server did not take it. */
+  scope(to: "session" | "global"): Promise<boolean>
 }
 
 /** Hung up before it started: nothing to tell the person. */
@@ -132,6 +137,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
   let sessionID = ""
   let directory = ""
   let decider: "server" | "helper" = "server"
+  let about: CallAbout | null = null
   /** Reported by the helper, not yet sent to the server. */
   let pending: { snapshot: HelperSnapshot | null; delegations: Obj[]; askCuts: Obj[] } | undefined
   let answers: Array<{ id: string; status: number; json?: unknown }> = []
@@ -154,9 +160,12 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
   }
   const keyOf = (token: string): string | undefined => [...tokens].find(([, t]) => t === token)?.[0]
   const others = (): Array<{ key: string; name: string }> => host.servers().filter((s) => s.ready && s.key !== hostKey).map((s) => ({ key: tokenOf(s.key), name: speakable(s.name) }))
-  const view = (): string => {
+  /** The session on the screen, with a token for its server when it is not the one of the butler (and that butler may know of it). */
+  const view = (): { view: string; viewServer?: string } => {
     const at = host.viewing?.()
-    return at && at.server === hostKey ? at.sessionId : ""
+    if (!at || at.sessionId === "") return { view: "" }
+    if (at.server === hostKey) return { view: at.sessionId }
+    return crossServer && host.servers().some((s) => s.ready && s.key === at.server) ? { view: at.sessionId, viewServer: tokenOf(at.server) } : { view: "" }
   }
   const tellStop = (): void => {
     if (decider === "server" && hostKey !== "" && callID !== "") void host.rpc(hostKey, "call.stop", { call: callID }, 5)
@@ -228,7 +237,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
     }
   }
 
-  /** The helper's own decider asks for a request on its session's server (mode session, no apex there). */
+  /** The helper's own decider asks for a request on its session's server (mode direct, no apex there). */
   async function answerRequest(event: Extract<HelperEvent, { ev: "request" }>): Promise<void> {
     const origin = dest?.origin
     if (!origin || !helperAllowed(event.method, event.path, sessionID)) {
@@ -286,7 +295,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
         unanswered = {
           call: callID,
           seq: ++seq,
-          view: view(),
+          ...view(),
           ...(state ? { state: { snapshot: state.snapshot, delegations: state.delegations, ...(state.askCuts.length > 0 ? { askCuts: state.askCuts } : {}) } } : {}),
           ...(ready.length > 0 ? { answers: ready } : {}),
           servers: others(),
@@ -304,6 +313,11 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
       } else {
         lostSince = 0
         unanswered = undefined
+        const now = aboutOf(out.about)
+        if (now && (now.scope !== about?.scope || now.sessionID !== about.sessionID)) {
+          about = now
+          hooks.changed()
+        }
         if (Array.isArray(out.commands)) for (const command of out.commands) if (isObj(command)) send(command)
         if (Array.isArray(out.relays)) for (const request of out.relays) if (isObj(request)) void relay(request)
         if (isObj(out.handoff) && typeof out.handoff.server === "string" && !hungUp) handoff = keyOf(out.handoff.server)
@@ -397,6 +411,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
       hostKey = input.dest.host
       decider = input.dest.decider
       sessionID = input.dest.origin?.sessionId ?? ""
+      about = input.dest.mode === "direct" ? null : { scope: input.dest.mode === "session" ? "session" : "global", sessionID }
       directory = input.dest.origin?.directory ?? ""
       running = true
       hooks.changed()
@@ -493,5 +508,13 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
     active: () => running,
     snapshot: () => snap,
     destination: () => dest,
+    about: () => about,
+    async scope(to) {
+      if (!running || decider !== "server" || callID === "") return false
+      const at = view()
+      const reply = await host.rpc(hostKey, "call.scope", { call: callID, scope: to, ...(to === "session" && at.view !== "" ? { sessionID: at.view, ...(at.viewServer ? { originServer: at.viewServer } : {}) } : {}) }, 10)
+      const out = reply?.ok && isObj(reply.json) ? (isObj(reply.json.output) ? reply.json.output : isObj(reply.json.data) && isObj(reply.json.data.output) ? reply.json.data.output : reply.json) : undefined
+      return out?.ok === true
+    },
   }
 }
