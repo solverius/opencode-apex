@@ -81,6 +81,8 @@ export interface BridgeStats {
   readonly projects: number
   /** Open `events/stream` subscriptions. */
   readonly streams: number
+  /** Of those, the ones that wait for callbacks. */
+  readonly callbackStreams: number
   /** Open HTTP streams (subscriptions and `subscriptions/listen`): one per connected project at least. */
   readonly connections: number
   /** Open feed connections to OpenCode servers. */
@@ -490,6 +492,7 @@ export function createBridge(options: BridgeOptions): Bridge {
     stats: () => ({
       projects: projects.size,
       streams: [...projects.values()].reduce((total, project) => total + project.streams, 0),
+      callbackStreams: [...projects.values()].reduce((total, project) => total + project.events.stats().callbackStreams, 0),
       connections,
       feeds: [...feeds.values()].filter((feed) => feed.running()).length,
       servers: [...feeds.values()].filter((feed) => feed.running()).map((feed) => feed.server),

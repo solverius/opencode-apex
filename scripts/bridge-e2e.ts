@@ -6,7 +6,7 @@
  * model that answers the first prompt with that tool call; the actions are of type `code` (no model runs when they fire).
  *
  *   bun scripts/bridge-e2e.ts [--cli /usr/share/opencode/opencode-cli] [--projects 3] [--quick] [--measure] [--keep]
- *   (--only-evict, --only-fallback and --only-off run one of the last scenarios alone; --quick skips them)
+ *   (--only-evict, --only-fallback, --only-off, --only-port and --only-callbacks run one of the last scenarios alone; --quick skips them)
  *
  * Checks (printed one per line, non-zero exit on a failure):
  *   - the apex MCP server of every project is REMOTE to the daemon, and no per-project process exists;
@@ -14,7 +14,8 @@
  *   - the daemon is killed in the middle: the plugin starts it again and the same automations keep firing;
  *   - the OpenCode server is restarted in the middle: the watchers resume and keep firing;
  *   - the daemon is down when OpenCode starts; a folder OpenCode unloads (location_idle_timeout); a daemon that cannot start
- *     (fallback to one process per project, said once); the module off with automations on `apex` (one notice).
+ *     (fallback to one process per project, said once); the module off with automations on `apex` (one notice);
+ *   - callbacks that arrive while the daemon comes back, with an event automation reconnecting before the callback one: none is lost.
  * `--measure` instead loads 8 projects in both modes (daemon bridge, one process per project) and prints memory and load time.
  * It kills only what it started.
  */
@@ -287,6 +288,11 @@ async function main() {
       console.log(`\n${passed} ok, ${failed} fallos`)
       process.exit(failed ? 1 : 0)
     }
+    if (flag("only-callbacks")) {
+      await callbacksAfterRestart(root, modelPort)
+      console.log(`\n${passed} ok, ${failed} fallos`)
+      process.exit(failed ? 1 : 0)
+    }
     if (flag("only-evict")) {
       await eviction(root, modelPort)
       console.log(`\n${passed} ok, ${failed} fallos`)
@@ -425,6 +431,7 @@ async function main() {
       await fallback(extraRoot, extraModel.port)
       await moduleOff(extraRoot, extraModel.port)
       await portMoved(extraRoot, extraModel.port)
+      await callbacksAfterRestart(extraRoot, extraModel.port)
     } finally {
       extraModel.stop()
       rmSync(extraRoot, { recursive: true, force: true })
@@ -539,6 +546,62 @@ async function moduleOff(root: string, modelPort: number) {
     check(`sin excepciones: ${String((error as Error).stack ?? error)}`, false)
   } finally {
     await on.stop()
+  }
+}
+
+// --- Callbacks while the daemon comes back, with an event automation reconnecting first --------------------------------------
+async function callbacksAfterRestart(root: string, modelPort: number) {
+  console.log("12. callbacks durante el reinicio del daemon, con una automatización de eventos que reconecta antes")
+  const instance = makeInstance(join(root, "cb"), await freePort(), modelPort, {})
+  const project = join(root, "cb-project")
+  mkdirSync(project, { recursive: true })
+  // Several event automations and one for callbacks: each reconnects after its own random delay, so an event one is usually first.
+  const EVENT_AUTOMATIONS = 4
+  try {
+    await instance.start()
+    await api(instance, "GET", "/api/mcp", project)
+    await until(async () => JSON.stringify(await api(instance, "GET", "/api/mcp", project)).includes("connected"), 60_000, 250)
+    const created = await daemonCall<{ id: string; localUrl?: string; url?: string }>(instance, "POST", "/v1/callbacks", { directory: project, name: "e2e-cb", verify: "none" })
+    const post = async (n: number) => {
+      const port = (await daemonCall(instance, "GET", "/v1/state"))?.ports?.callbacks as number
+      return (await fetch(`http://127.0.0.1:${port}/cb/${created!.id}`, { method: "POST", body: JSON.stringify({ n }) })).status
+    }
+    for (let i = 0; i < EVENT_AUTOMATIONS; i++) await runCode(instance, project, automationCode(`ev-cb-${i}`, { type: "event", server: "apex", event: "opencode.event", args: { type: "session.created" } }))
+    // By name: the event carries it.
+    await runCode(instance, project, automationCode("cb", { type: "event", server: "apex", event: "callback.received", args: { callback: "e2e-cb" } }))
+    const bridge = async () => (await daemonCall(instance, "GET", "/v1/state"))?.bridge as { streams: number; callbackStreams: number } | undefined
+    await until(async () => (await bridge())?.streams === EVENT_AUTOMATIONS + 1, 30_000)
+    const count = async () => countOf((await automations(instance, project)).find((a) => a.name === "cb"))
+    let sent = 0
+    const send = async () => {
+      sent++
+      return post(sent)
+    }
+    check("un callback en vivo dispara la automatización que lo nombra", (await send()) === 200 && (await until(async () => (await count()) === 1, 20_000)), await count())
+    let forced = false
+    for (let round = 1; round <= 4 && !forced; round++) {
+      const pid = daemonOf(instance)!.pid
+      process.kill(pid, "SIGKILL")
+      await until(async () => daemonOf(instance)?.pid !== pid && Boolean(await daemonCall(instance, "GET", "/v1/health")), 30_000, 50)
+      await send() // nobody is back yet
+      // The order that lost callbacks: an event stream is back and the callback one is not.
+      await until(async () => {
+        const now = await bridge()
+        forced = (now?.streams ?? 0) >= 1 && now?.callbackStreams === 0
+        return forced || (now?.callbackStreams ?? 0) >= 1
+      }, 60_000, 20)
+      await send()
+      await until(async () => (await bridge())?.callbackStreams === 1, 60_000)
+      await send()
+      check(`reinicio ${round}${forced ? " (los eventos reconectaron antes que los callbacks)" : ""}: llegan los tres, ni uno menos ni uno más`, (await until(async () => (await count()) >= sent, 30_000)) && (await sleep(1500), (await count()) === sent), { sent, received: await count() })
+    }
+    check("se dio el orden de reconexión que perdía callbacks", forced)
+  } catch (error) {
+    check(`sin excepciones: ${String((error as Error).stack ?? error)}`, false)
+  } finally {
+    await instance.stop()
+    const info = daemonOf(instance)
+    if (info && alive(info.pid)) process.kill(info.pid, "SIGTERM")
   }
 }
 

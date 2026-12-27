@@ -379,7 +379,7 @@ export interface EventsServer {
   readonly flush: () => Promise<void>
   readonly close: () => void
   /** Contadores de depuración: `unresolved` = eventos de sesión descartados porque no se pudo localizar su sesión. */
-  readonly stats: () => { seq: number; streams: number; pending: number; unresolved: number }
+  readonly stats: () => { seq: number; streams: number; callbackStreams: number; pending: number; unresolved: number }
 }
 
 interface Entry {
@@ -964,6 +964,6 @@ export function createEvents(options: EventsOptions): EventsServer {
       for (const stream of streams.values()) if (stream.pump) clearTimeout(stream.pump)
       streams.clear()
     },
-    stats: () => ({ seq, streams: streams.size, pending: pending.length, unresolved }),
+    stats: () => ({ seq, streams: streams.size, callbackStreams: [...streams.values()].filter((stream) => stream.name === "callback.received").length, pending: pending.length, unresolved }),
   }
 }

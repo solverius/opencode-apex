@@ -4,9 +4,7 @@
  * puesta a mano manda, y sin recarga ni sondeo del daemon. Con un ctx falso: no toca OpenCode.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { readFileSync, rmSync } from "node:fs"
 import { Effect } from "effect"
 
 const APEX = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
