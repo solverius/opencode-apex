@@ -69,8 +69,10 @@ export async function soft<T>(work: (() => Promise<T>) | undefined, fallback: T,
 export interface Ask {
   readonly id: string
   readonly sessionID: string
-  /** One line for the butler. */
+  /** `action: what it touches`, the whole text; for a question, its fields. */
   readonly line: string
+  /** What the agent says about its own request: for the butler, never read out as if it were what runs. */
+  readonly message?: string
   /** Only for the screen: a guard rule wants eyes on it. */
   readonly screenOnly?: boolean
   /** A guard rule forced it to ask (2.4.42: it is read out and answered aloud like any other, but only with a yes the code understands). */
@@ -656,7 +658,8 @@ export function liveButlerServer(model: () => string | readonly string[] | undef
       if (at === root) return true
       if (!parents.has(at)) {
         const reply = await call("GET", path(at))
-        parents.set(at, ok(reply) ? text((reply!.body as { data?: Obj } | null)?.data?.parentID) : "")
+        if (!ok(reply)) return false
+        parents.set(at, text((reply!.body as { data?: Obj } | null)?.data?.parentID))
       }
       at = parents.get(at)!
       if (at === "") return false
@@ -675,7 +678,8 @@ export function liveButlerServer(model: () => string | readonly string[] | undef
   async function waiting(route: string, root: string): Promise<Obj[]> {
     const directory = (await info(root))?.directory ?? ""
     const reply = await json(directory || home)("GET", route)
-    if (!ok(reply)) return []
+    // A list that could not be read is not an empty one: what waits would look settled.
+    if (!ok(reply)) throw new Error("the list could not be read")
     const mine: Obj[] = []
     for (const item of listOf(reply!.body)) if (await belongs(text(item.sessionID), root)) mine.push(item)
     return mine
@@ -734,7 +738,9 @@ export function liveButlerServer(model: () => string | readonly string[] | undef
         return {
           id: text(p.id),
           sessionID: text(p.sessionID),
-          line: `${text(p.action)}: ${cut(resources.join("; "), 500)}${text(p.message) ? ` (${cut(text(p.message), 300)})` : ""}`,
+          // Whole: what is dangerous may be at the end. Whoever says it or sends it on shortens it (core/voice/permission-speech.ts).
+          line: `${text(p.action)}: ${resources.join("; ")}`,
+          ...(text(p.message) ? { message: cut(text(p.message), 300) } : {}),
           // A permission a guard rule forced to ask is read out and answered aloud like the others, unless `voice.call.forcedOnScreen` says screen only.
           ...(wasForced(text(p.sessionID), text(p.action), resources) ? (forcedOnScreen() ? { screenOnly: true } : { forced: true }) : {}),
         }
