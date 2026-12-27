@@ -14,6 +14,7 @@
  */
 
 import plugin from "@opencode/plugin"
+import { onLanguage } from "./language"
 import ui from "@opencode/ui"
 import { RPC_ID } from "./cred-types"
 import { callWord, type CallWord } from "./call-text"
@@ -288,7 +289,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   Server.OnEvent("rpc.apex-ui.call.changed", { server: "*" }).Connect(() => {
     if (usable() && !calling()) void adopt()
   })
-  App.LocaleChanged.Connect(() => changed.Fire())
+  onLanguage(App, () => changed.Fire())
   void refresh()
   App.RouteChanged.Connect(() => void refresh())
 }

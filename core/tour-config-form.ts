@@ -12,6 +12,10 @@
 import type { FormDraft, FormOption } from "./ui-forms.js"
 import type { Notice } from "./advisor-forms.js"
 import { AUTONOMY_LEVELS, type AutonomyLevel } from "./autonomy-table.js"
+import { personSay } from "./speaking.js"
+import { EN, ES } from "./text/config-text.js"
+
+const say = personSay(EN, ES)
 
 export const TOUR_MODULES_KEY = "modules"
 export const TOUR_DECISIVE_KEY = "decisive"
@@ -34,26 +38,26 @@ export function tourConfigDraft(modules: Record<string, boolean>, decisive: bool
   const options: FormOption[] = names.map((name) => ({
     value: name,
     label: name,
-    description: modules[name] ? "on now" : "off now",
+    description: say(modules[name] ? "onNow" : "offNow"),
   }))
   const modes: FormOption[] = [
-    { value: "decisive", label: "Decisive", description: "The advisor resolves permissions without asking" },
-    { value: "annotate", label: "Annotate only", description: "The advisor leaves a note; you still decide" },
+    { value: "decisive", label: say("decisive"), description: say("decisiveHelp") },
+    { value: "annotate", label: say("annotate"), description: say("annotateHelp") },
   ]
   const levels: FormOption[] = [
-    { value: TOUR_AUTONOMY_UNSET, label: "Not set", description: "Each function keeps its own setting" },
-    { value: "manual", label: "Manual", description: "Only shows what it would do" },
-    { value: "supervised", label: "Supervised", description: "Prepares each change and waits for your yes" },
-    { value: "unattended", label: "Unattended", description: "Does it alone, and it can be undone" },
+    { value: TOUR_AUTONOMY_UNSET, label: say("unset"), description: say("unsetHelp") },
+    { value: "manual", label: say("manual"), description: say("manualHelp") },
+    { value: "supervised", label: say("supervised"), description: say("supervisedHelp") },
+    { value: "unattended", label: say("unattended"), description: say("unattendedHelp") },
   ]
   return {
-    title: autonomy === undefined ? "apex setup: modules and advisor mode" : "apex setup: modules, advisor mode and autonomy",
+    title: say(autonomy === undefined ? "tourTitle" : "tourTitleAutonomy"),
     fields: [
       {
         key: TOUR_MODULES_KEY,
         type: "multiselect",
-        title: "Modules on",
-        description: "Checked = on. Nothing changes until you approve the diff.",
+        title: say("modules"),
+        description: say("modulesHelp"),
         required: false,
         options,
         default: names.filter((name) => modules[name]),
@@ -61,8 +65,8 @@ export function tourConfigDraft(modules: Record<string, boolean>, decisive: bool
       {
         key: TOUR_DECISIVE_KEY,
         type: "string",
-        title: "Advisor mode",
-        description: "Used only if the advisor module is on.",
+        title: say("mode"),
+        description: say("modeHelp"),
         required: true,
         options: modes,
         default: decisive ? "decisive" : "annotate",
@@ -73,8 +77,8 @@ export function tourConfigDraft(modules: Record<string, boolean>, decisive: bool
             {
               key: TOUR_AUTONOMY_KEY,
               type: "string" as const,
-              title: "How much apex does on its own",
-              description: "For what is already on. A function with its own setting keeps it.",
+              title: say("autonomy"),
+              description: say("autonomyHelp"),
               required: true,
               options: levels,
               default: levels.some((level) => level.value === autonomy) ? autonomy : TOUR_AUTONOMY_UNSET,
@@ -109,12 +113,11 @@ export function tourConfigNotice(choice: TourConfigChoice, known: readonly strin
   const on = choice.modules.length > 0 ? choice.modules.join(", ") : "none"
   const off = known.filter((name) => !choice.modules.includes(name))
   const offText = off.length > 0 ? off.join(", ") : "none"
-  const mode = choice.decisive ? "decides" : "only annotates"
-  const level = choice.autonomy === undefined ? "" : choice.autonomy === TOUR_AUTONOMY_UNSET ? "; autonomy not set" : `; autonomy ${choice.autonomy}`
+  const level = choice.autonomy === undefined ? "" : choice.autonomy === TOUR_AUTONOMY_UNSET ? say("levelUnset") : say("level", { level: choice.autonomy })
   const levelKey = choice.autonomy === undefined ? "" : `, autonomy=${choice.autonomy === TOUR_AUTONOMY_UNSET ? "(remove the key)" : JSON.stringify(choice.autonomy)}`
   const levelDiff = choice.autonomy === undefined ? "" : ", autonomy in the global config"
   return {
-    person: `[apex · tour] Setup choice noted: modules on: ${on}; advisor ${mode}${level}. Nothing is applied yet; apex shows the diff for your approval.`,
+    person: say("tourNoted", { on: choice.modules.join(", ") || say("noModules"), mode: say(choice.decisive ? "decides" : "annotates"), level }),
     model: `[apex · tour] Person chose modules on: ${on}; off: ${offText}; advisor decisive=${choice.decisive}${levelKey}. Show the config diff (modules, advisor.decisive${levelDiff}) and apply only after their approval; applying needs a plugin reload or server restart.`,
   }
 }

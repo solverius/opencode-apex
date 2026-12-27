@@ -2,6 +2,12 @@
 import type { Pair } from "./hex-diff.js"
 import { estimate, quietOf, sampled, sifted } from "./hex-figures.js"
 import { DAY_MS, dayOf, type ClipRecord, type HexState } from "./hex-store.js"
+import { personSay, phrase, spoken } from "./speaking.js"
+import { EN, ES, PHRASES_ES } from "./text/hex-text.js"
+import { formatNumber } from "../gui/i18n.js"
+
+const say = personSay(EN, ES)
+const one = (value: number): string => formatNumber(spoken(), value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 /** Monday of the local week of a `YYYY-MM-DD` day, as `YYYY-MM-DD`. */
 export function weekOf(day: string): string {
@@ -43,13 +49,22 @@ export interface ReportInput {
 
 /** What the filter did: counts and names of signals, never words of a dictation. */
 function filterLines(input: ReportInput): string[] {
-  if (input.filter === "all") return ["Filter: off (hexTuning.filter is all): every short dictation is sent"]
+  if (input.filter === "all") return [say("filterOff")]
   const s = sifted(Object.values(input.state.clips))
-  const reader = input.filterModel ? "the apex-hex agent reads the doubtful phrases (hexTuning.filterModel false stops it)" : "no phrase goes to the agent"
-  const lines = [`Filter: ${s.read} dictations looked at, ${s.doubtful} doubtful${s.cleared ? ` (${s.cleared} made sense to the agent)` : ""}${s.asking ? `, ${s.asking} waiting for the agent` : ""}, ${s.sent} sent for a doubt · ${(s.saved / 60).toFixed(1)} min of audio saved · ${reader}`]
-  if (s.reasons.length > 0) lines.push(`Doubts: ${s.reasons.map(([r, n]) => `${r} ${n}`).join(", ")}`)
-  if (s.sample.compared > 0) lines.push(`Random sample of what looked right: ${s.sample.compared} sent, ${s.sample.differ} differed from the second transcription (${s.sample.wrong} of ${s.sample.words} words)`)
-  else lines.push(input.samplePercent > 0 ? `Random sample of what looked right (${input.samplePercent}%): none compared yet` : "Random sample: off (hexTuning.samplePercent is 0)")
+  const lines = [
+    say("filter", {
+      read: s.read,
+      doubtful: s.doubtful,
+      cleared: s.cleared ? say("cleared", { n: s.cleared }) : "",
+      asking: s.asking ? say("asking", { n: s.asking }) : "",
+      sent: s.sent,
+      minutes: one(s.saved / 60),
+      reader: say(input.filterModel ? "readerOn" : "readerOff"),
+    }),
+  ]
+  if (s.reasons.length > 0) lines.push(say("doubts", { list: s.reasons.map(([r, n]) => `${phrase(PHRASES_ES, r)} ${n}`).join(", ") }))
+  if (s.sample.compared > 0) lines.push(say("sample", { compared: s.sample.compared, differ: s.sample.differ, wrong: s.sample.wrong, words: s.sample.words }))
+  else lines.push(input.samplePercent > 0 ? say("sampleNone", { percent: input.samplePercent }) : say("sampleOff"))
   return lines
 }
 
@@ -64,13 +79,15 @@ export function report(input: ReportInput): string {
   const day = state.usage.filter((u) => u.at > now - DAY_MS).reduce((s, u) => s + u.seconds, 0)
   const learned = state.learned.filter((l) => !l.undoneAt)
   return [
-    `[apex · hex] mode ${input.mode}${state.paused ? " · STOPPED (/apex-hex run)" : ""} · model ${input.transcriber || "none chosen"}${input.vocabulary !== undefined ? ` · ${input.vocabulary} terms in Hex` : ""}`,
-    `Recordings: ${count("done")} compared, ${count("queued")} waiting, ${count("broken")} dropped as unreliable, ${count("skipped")} skipped${input.filter === "doubtful" ? `, ${count("passed")} looked right and were not sent` : ""} · ${input.pending} proposal(s) waiting`,
+    say("tag", { text: say("head", { mode: input.mode, stopped: state.paused ? say("headStopped") : "", model: input.transcriber || say("noneChosen"), terms: input.vocabulary !== undefined ? say("headTerms", { n: input.vocabulary }) : "" }) }),
+    say("recordings", { done: count("done"), queued: count("queued"), broken: count("broken"), skipped: count("skipped"), passed: input.filter === "doubtful" ? say("passed", { n: count("passed") }) : "", pending: input.pending }),
     ...filterLines(input),
-    `Words dictated and compared: ${total} · audio sent: ${Math.round(hour / 60)} min this hour, ${Math.round(day / 60)} min today${rested.length ? ` · resting: ${rested.map(([m, u]) => `${m} until ${new Date(u).toISOString().slice(11, 16)}`).join(", ")}` : ""}`,
-    ...(weeks.length > 0 ? [`Estimated error rate by week: ${weeks.map((w) => `${w.week.slice(5)} ${(w.rate * 100).toFixed(1)}% (${w.words} words)`).join(" · ")}`] : []),
-    ...(input.pairs.length > 0 ? [`Most repeated failures (known terms): ${input.pairs.slice(0, 8).map((p) => `“${p.heard}” for ${p.term} ×${p.clips.length}${p.clips.length >= input.minFailures ? "" : " (not yet)"}`).join(", ")}`] : []),
-    ...(learned.length > 0 ? [`Learned: ${learned.slice(-8).map((l) => `“${l.heard}” → ${l.term} (wrong words ${l.gain.before} → ${l.gain.after} on ${l.gain.clips} recordings${l.replaced ? `, replaced ${l.replaced}` : ""})`).join("; ")}`] : []),
-    ...(state.last ? [`Last pass ${new Date(state.last.at).toISOString().slice(0, 16).replace("T", " ")}: ${state.last.text}`] : []),
+    say("words", { total, hour: Math.round(hour / 60), day: Math.round(day / 60), resting: rested.length ? say("resting", { list: rested.map(([model, until]) => say("restItem", { model, time: new Date(until).toISOString().slice(11, 16) })).join(", ") }) : "" }),
+    ...(weeks.length > 0 ? [say("weeks", { list: weeks.map((w) => say("week", { week: w.week.slice(5), rate: one(w.rate * 100), words: w.words })).join(" · ") })] : []),
+    ...(input.pairs.length > 0 ? [say("failures", { list: input.pairs.slice(0, 8).map((p) => say("failure", { heard: p.heard, term: p.term, n: p.clips.length, notYet: p.clips.length >= input.minFailures ? "" : say("notYet") })).join(", ") })] : []),
+    ...(learned.length > 0
+      ? [say("learned", { list: learned.slice(-8).map((l) => say("learnedItem", { heard: l.heard, term: l.term, before: l.gain.before, after: l.gain.after, clips: l.gain.clips, replaced: l.replaced ? say("learnedReplaced", { term: l.replaced }) : "" })).join("; ") })]
+      : []),
+    ...(state.last ? [say("last", { when: new Date(state.last.at).toISOString().slice(0, 16).replace("T", " "), text: phrase(PHRASES_ES, state.last.text) })] : []),
   ].join("\n")
 }

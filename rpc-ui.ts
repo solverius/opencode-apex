@@ -210,6 +210,28 @@ const PRESENCE_INPUT = {
   additionalProperties: false,
 }
 
+/** `ui.language`: the interface language of a window or terminal (core/language.ts). */
+export const LANGUAGE_INPUT = {
+  type: OBJECT,
+  properties: {
+    client: { type: STRING, enum: ["desktop", "web", "tui"] },
+    instance: { type: STRING },
+    locale: { type: STRING },
+    sessionID: { type: STRING },
+    activeAt: { type: "number" },
+  },
+  required: ["client", "instance", "locale", "activeAt"],
+  additionalProperties: false,
+} as const
+
+/** The part of the `apex` namespace (core/rpc.ts) the terminal calls. That namespace is always there; `apex-ui` needs `modules.ui`. */
+export const LANGUAGE_RPC_DEFINITION = {
+  id: "apex",
+  /** `{ client, instance, locale, sessionID?, activeAt }` → `{ status: "ok", language? }` (`language`: fixed in the config) or `{ error }`. */
+  methods: { "ui.language": { input: LANGUAGE_INPUT, output: ANY } },
+  events: {},
+} as const
+
 /** Definición del namespace `apex-ui` (la registra ui.ts y la consumen las partes gráficas). */
 export const UI_RPC_DEFINITION = {
   id: "apex-ui",

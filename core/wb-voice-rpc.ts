@@ -48,6 +48,11 @@ import {
 } from "./voice/speech.js"
 import { Relay, StreamSession, type Broke } from "./voice/stream.js"
 import type { EmptyInput, WbHandlers } from "./workbench-rpc.js"
+import { personSay } from "./speaking.js"
+import { EN, ES } from "./text/cred-text.js"
+
+const credSay = personSay(EN, ES)
+const plain = <T>(_sessionID: string, body: () => T): T => body()
 
 export interface VoiceSpeakInput {
   /** The text to read: the GUI takes it from the assistant reply. Code blocks are skipped here. */
@@ -601,17 +606,17 @@ export function setVoiceApproval(ui: CredUiPort | undefined): void {
 async function askApproval(request: VoiceApprovalRequest): Promise<VoiceApprovalAnswer> {
   if (!approvalPort) return "no-ui"
   try {
-    const answer = await approvalPort.askApproval({
+    const answer = await approvalPort.askApproval((approvalPort.speak ?? plain)(request.sessionID, () => ({
       sessionID: request.sessionID,
       directory: request.directory,
-      title: "Allow read-aloud in this session",
-      description: `Send the text of this session's replies, redacted, to the speech model ${request.model} (OpenCode holds its key). Asked once per session.`,
+      title: credSay("readTitle"),
+      description: credSay("readHelp", { model: request.model }),
       options: [
-        { id: "deny", label: "Deny" },
-        { id: "once", label: "Allow this session" },
+        { id: "deny", label: credSay("deny") },
+        { id: "once", label: credSay("readYes") },
       ],
       timeoutMs: APPROVAL_MS,
-    })
+    })))
     if (answer.status !== "answered") return answer.reason === "no-ui" ? "no-ui" : "denied"
     return answer.option === "once" ? "once" : "denied"
   } catch {

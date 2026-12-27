@@ -327,6 +327,7 @@ export function word(locale: Locale, key: Word, vars: Record<string, string | nu
 
 /** [English title, Spanish title, Spanish help] of every setting. The English help is the schema's description. */
 export const KEY_TEXT: Readonly<Record<string, readonly [string, string, string]>> = {
+  "language": ["Language", "Idioma", "Idioma de lo que apex te escribe: comandos, avisos y formularios. Sin fijar: el de tu ventana o terminal de OpenCode. Lo que lee un modelo va siempre en inglés."],
   "autonomy": ["Autonomy", "Autonomía", "Cuánto hace apex por su cuenta. Manual: solo enseña. Supervised: espera tu sí. Unattended: lo hace y se puede deshacer. Sin fijar, o si la función tiene su propia clave: lo que diga ella."],
   "redact.mode": ["Redaction mode", "Modo de ocultación", "Strict sustituye los secretos por marcas en todo lo que se envía al modelo; warn deja el texto igual y solo deja una nota en el registro."],
   "redact.patterns": ["Extra patterns", "Patrones extra", "Tus propias expresiones regulares de secretos, además de las integradas."],

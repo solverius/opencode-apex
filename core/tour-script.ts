@@ -4,12 +4,14 @@
  * skill the model must load first. Names in it are checked against the code by test/skills-names.test.ts.
  */
 
+import type { Locale } from "../gui/i18n.js"
+
 export type TourMode = "first-run" | "update" | "repeat"
 
 /** Step names `/apex-tour <step>` knows. Anything else runs the whole tour. */
 export const TOUR_STEPS = ["stats", "redact", "advisor", "swarm", "automations", "credentials", "news", "config"] as const
 
-const RULES = `Guide the person through apex in their own environment, in their language, a few lines per message. Show, don't tell: every claim is backed by a live demo or by their own figures.
+const rules = (language: Locale): string => `Guide the person through apex in their own environment, in ${language === "es" ? "Spanish, the language of their OpenCode, unless they write in another one" : "their language"}, a few lines per message. Show, don't tell: every claim is backed by a live demo or by their own figures.
 - Figures come from \`apex_stats\`. Never invent a number or simulate a result. A module that is off: say what it would do and how to turn it on, and do not run its demo.
 - Demos touch no real data (tools \`apex_tour_probe\`, \`apex_tour_fake_secret\`, \`apex_tour_webhook\`). Public URLs only with consent given in this conversation.
 - \`tour.demos.webhook: "off"\` disables the webhook demo (\`apex_stats\` → \`demos\`).
@@ -57,7 +59,7 @@ const STEPS: Record<(typeof TOUR_STEPS)[number], string> = {
 }
 
 /** The message `/apex-tour` sends. `step` is a name from TOUR_STEPS, or "" for the whole tour. */
-export function tourScript(input: { mode: TourMode; step: string; version: string }): string {
+export function tourScript(input: { mode: TourMode; step: string; version: string; language?: Locale }): string {
   const one = (TOUR_STEPS as readonly string[]).includes(input.step) ? (input.step as (typeof TOUR_STEPS)[number]) : undefined
   // Whole tour: no figures on a new install, news only after an update (`/apex-tour news` always works).
   const whole = TOUR_STEPS.filter((name) => (name !== "stats" || input.mode !== "first-run") && (name !== "news" || input.mode === "update"))
@@ -65,7 +67,7 @@ export function tourScript(input: { mode: TourMode; step: string; version: strin
   const cleanup = !one || one === "redact" ? "\nBefore the last message remove the fake secret: `apex_tour_fake_secret` `{mode: \"remove\", path}`." : ""
   return [
     `[apex · tour] apex ${input.version}, mode ${input.mode}, ${one ? `step ${one} only` : "whole tour, 3 to 5 minutes, welcome first and a short close at the end"}. Call \`apex_stats\` first.`,
-    RULES,
+    rules(input.language ?? "en"),
     ...(one ? [] : ["Steps, in order:"]),
     ...steps.map((text, index) => (one ? text : `${index + 1}. ${text}`)),
     `${cleanup}\nClose by naming \`/apex-tour <step>\` (${TOUR_STEPS.join(", ")}) and \`/advisor-stats\`.`.trim(),

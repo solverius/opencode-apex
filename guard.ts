@@ -44,6 +44,10 @@ import {
 import { countStat } from "./core/tour-stats.js"
 import { sayHidden } from "./core/hidden-messages.js"
 import { commandArgument } from "./core/command-args.js"
+import { personSay } from "./core/speaking.js"
+import { EN, ES } from "./core/text/guard-text.js"
+import { commandText, speaking } from "./core/language.js"
+
 
 export type { GuardConfigShape }
 
@@ -159,7 +163,7 @@ export interface ReportFilter {
   effect?: GuardEffect
 }
 
-/** Wording of the report. The tool and the command both answer in English: the server does not know the person's language. */
+/** Wording of the report: the tool answers a model in English, the command answers the person in their language. */
 export interface ReportLabels {
   header: (mode: string, fallback: string, recorded: number) => string
   empty: string
@@ -180,11 +184,17 @@ export const REPORT_LABELS_EN: ReportLabels = {
   reportNote: 'mode "report": the → column shows what WOULD have been applied; the permission was not touched.',
 }
 
-/** The command's report: the same words, with the `[apex · guard]` tag the other command replies carry. */
-export const REPORT_LABELS_PERSON: ReportLabels = {
-  ...REPORT_LABELS_EN,
-  header: (mode, fallback, recorded) => `[apex · guard] mode=${mode} · fallback=${fallback} · ${recorded} decisions recorded`,
-}
+const say = personSay(EN, ES)
+/** The command's report, in the language of the person. */
+export const reportLabelsPerson = (): ReportLabels => ({
+  header: (mode, fallback, recorded) => say("header", { mode, fallback, n: recorded }),
+  empty: say("empty"),
+  summary: say("summary"),
+  noMatch: say("noMatch"),
+  last: (shown) => say("last", { n: shown }),
+  rule: say("rule"),
+  reportNote: say("reportNote"),
+})
 
 /** Words after /apex-guard: a number is the limit, allow|deny|ask the effect, anything else the agent. */
 export function parseReportWords(words: readonly string[]): ReportFilter {
@@ -377,14 +387,14 @@ export function register(
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-guard",
-        description: "Show what the guard decided [allow|deny|ask] [agent] [count]",
+        description: commandText(ctx, "apex-guard"),
         execute: (input) =>
           Effect.promise(async () => {
             try {
               const { sessionID, prompt } = input as { sessionID?: unknown; prompt?: { text?: unknown } }
               const words = commandArgument(prompt, "apex-guard").split(" ").filter(Boolean)
-              const text = renderGuardReport(config, live, parseReportWords(words), REPORT_LABELS_PERSON)
-              await sayHidden(ctx, String(sessionID ?? ""), text)
+              const id = String(sessionID ?? "")
+              await sayHidden(ctx, id, speaking(ctx, id, () => renderGuardReport(config, live, parseReportWords(words), reportLabelsPerson())))
             } catch (error) {
               console.error(`[apex.guard] /apex-guard failed: ${String(error)}`)
             }

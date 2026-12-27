@@ -1,7 +1,9 @@
 /**
  * Texts of `/apex-memory-store` for the person, in English and Spanish (2.4.42). The command names are not translated.
- * Today the commands answer in English (apex has no site-wide language yet); `memoryText(lang)` is ready for the day it has.
+ * They follow the language of the person who ran the command (core/speaking.ts).
  */
+
+import { spoken } from "./speaking.js"
 
 export type MemoryLang = "en" | "es"
 
@@ -101,4 +103,4 @@ const es: MemoryText = {
   usage: "uso: /apex-memory-store [status] | move opencode|apex [--dry-run] | back [--dry-run] | undo | migrate opencode|apex [--dry-run] (solo copia)",
 }
 
-export const memoryText = (lang: MemoryLang = "en"): MemoryText => (lang === "es" ? es : en)
+export const memoryText = (lang: MemoryLang = spoken()): MemoryText => (lang === "es" ? es : en)

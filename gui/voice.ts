@@ -12,6 +12,7 @@
  */
 
 import plugin from "@opencode/plugin"
+import { onLanguage } from "./language"
 import ui from "@opencode/ui"
 import { RPC_ID } from "./cred-types"
 import { base64Decoder, lastSpokenText, modelReadOf, partOf, readingTitle, readProgress, resumeAt, selectionIn, selectionToRead, statusRetrySeconds, streamAllowed, streamNext, streamStateOf, streamUrlOf, ttsOn, wavFrom, wavInfo } from "./voice-model"
@@ -583,7 +584,7 @@ export function attachVoice(ctx: WindowCtx, bridge?: CallBridge): void {
     })]
   }
   let menu = newMenu()
-  App.LocaleChanged.Connect(() => {
+  onLanguage(App, () => {
     for (const item of menu) item.Withdraw()
     menu = newMenu()
     changed.Fire()

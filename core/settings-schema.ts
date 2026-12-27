@@ -27,6 +27,7 @@ export interface SettingEntry {
 }
 
 const DESCRIPTIONS: Record<string, string> = {
+  "language": "Language of what apex writes for you: commands, notices and forms. Not set: the language of your OpenCode window or terminal. What a model reads is always English.",
   "autonomy": "How much apex does alone. Manual: only shows. Supervised: waits for your yes. Unattended: acts, undoable. Not set, or a function with its own key: as that says.",
   "redact.mode": "Strict replaces secrets with markers in everything sent to the model; warn leaves the text as it is and only writes a note in the log.",
   "redact.patterns": "Your own regular expressions for secrets, on top of the built-in ones.",

@@ -25,6 +25,11 @@ import { learnDirectory } from "./core/learn-store.js"
 import { createHostFlag } from "./core/host-flag.js"
 import { liveDir, liveStore } from "./core/memory-home.js"
 import { join } from "node:path"
+import { personSay } from "./core/speaking.js"
+import { EN, ES } from "./core/text/memory-text.js"
+import { commandText, speaking } from "./core/language.js"
+
+const say = personSay(EN, ES)
 
 export interface MemoryImportOptions {
   readonly wikiDir: string
@@ -74,8 +79,6 @@ export function splitArgs(text: string): string[] {
   return [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "")
 }
 
-export const USAGE = "[apex · memory import] usage: /apex-memory-import claude [--project <dir>] [--dry-run] | claude --undo"
-
 export function importDeps(options: MemoryImportOptions): ClaudeImportDeps {
   return {
     wikiDir: liveDir(options.wikiDir),
@@ -87,7 +90,7 @@ export function importDeps(options: MemoryImportOptions): ClaudeImportDeps {
 /** The command body (pure of OpenCode): answers with the text for the person. */
 export function runImportCommand(options: MemoryImportOptions, argument: string): string {
   const words = splitArgs(argument)
-  if (words[0] !== "claude") return USAGE
+  if (words[0] !== "claude") return say("importUsage")
   let project: string | undefined
   let dryRun = false
   let undo = false
@@ -97,19 +100,19 @@ export function runImportCommand(options: MemoryImportOptions, argument: string)
     else if (w === "--undo") undo = true
     else if (w === "--project") {
       project = words[++i]
-      if (!project) return USAGE
-    } else return USAGE
+      if (!project) return say("importUsage")
+    } else return say("importUsage")
   }
   const deps = importDeps(options)
   if (undo) {
-    const again = options.claude.enabled ? " The background import is on and will bring them back: turn `memory.import.claude.enabled` off to keep them out." : ""
+    const again = options.claude.enabled ? say("importAgain") : ""
     const done = undoLastImport(deps)
-    return `[apex · memory import claude] ${done.message}${done.ok ? again : ""}`
+    return say("importTag", { text: `${done.message}${done.ok ? again : ""}` })
   }
   return formatImportReport(runClaudeImport(deps, { ...(project ? { project } : {}), dryRun }))
 }
 
-export const STORE_USAGE = `${memoryText().head} ${memoryText().usage}`
+const storeUsage = (): string => `${memoryText().head} ${memoryText().usage}`
 
 /**
  * `/apex-memory-store`: copies apex's memory between its own store and OpenCode's home_memory layout. A copy, never a move:
@@ -118,12 +121,12 @@ export const STORE_USAGE = `${memoryText().head} ${memoryText().usage}`
 export function runStoreCommand(options: MemoryImportOptions, argument: string): string {
   const words = splitArgs(argument)
   const stateDir = options.stateDir ?? learnDirectory()
-  if (words[0] === "undo" && words.length === 1) return `[apex · memory store] ${undoMigration(stateDir).message}`
+  if (words[0] === "undo" && words.length === 1) return say("storeTag", { text: undoMigration(stateDir).message })
   // After a move the memory is managed by `move` and `back`: a plain copy into the backup folder would only confuse.
-  if (words[0] === "migrate" && readPointer(options.stateBase)) return `[apex · memory store] a move was made: use /apex-memory-store move opencode|apex (or back). \`migrate\` only copies before the first move.`
-  if (words[0] !== "migrate" || (words[1] !== "opencode" && words[1] !== "apex")) return STORE_USAGE
+  if (words[0] === "migrate" && readPointer(options.stateBase)) return say("storeTag", { text: say("storeMoved") })
+  if (words[0] !== "migrate" || (words[1] !== "opencode" && words[1] !== "apex")) return storeUsage()
   const dryRun = words.slice(2).every((w) => w === "--dry-run") ? words.includes("--dry-run") : undefined
-  if (dryRun === undefined) return STORE_USAGE
+  if (dryRun === undefined) return storeUsage()
   const oc = options.homeStore ?? opencodeStore()
   const apexSide = { wikiDir: options.apexWikiDir ?? defaultWikiDir(), skillsDir: options.apexSkillsDir ?? join(learnDirectory(), "skills") }
   const ocSide = { wikiDir: oc.memoryDir, skillsDir: oc.skillsDir }
@@ -166,17 +169,17 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-memory-import",
-        description: "Import Claude Code memories into apex memory [claude [--project <dir>] [--dry-run] | claude --undo]",
+        description: commandText(ctx, "apex-memory-import"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)
-            const text = yield* Effect.sync(() => {
+            const text = yield* Effect.sync(() => speaking(ctx, sessionID, () => {
               try {
                 return runImportCommand(options, commandArgument(input.prompt, "apex-memory-import"))
               } catch (error) {
-                return `[apex · memory import] failed: ${String(error instanceof Error ? error.message : error)}`
+                return say("importFailed", { error: String(error instanceof Error ? error.message : error) })
               }
-            })
+            }))
             yield* Effect.promise(() => sayHidden(ctx, sessionID, text))
           }).pipe(Effect.catchCause((cause) => Effect.sync(() => console.error(`[apex.memory-import] command failed: ${String(cause)}`)))),
       })
@@ -185,17 +188,17 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-memory-store",
-        description: "Where apex memory lives: status, move to OpenCode's folder or back [status | move opencode|apex [--dry-run] | back | undo]",
+        description: commandText(ctx, "apex-memory-store"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)
-            const text = yield* Effect.promise(async () => {
+            const text = yield* Effect.promise(() => speaking(ctx, sessionID, async () => {
               try {
                 return await runStoreCommandAsync({ ...options, homeMemoryState: options.homeMemoryState ?? (() => homeMemory()) }, commandArgument(input.prompt, "apex-memory-store"))
               } catch (error) {
-                return `[apex · memory store] failed: ${String(error instanceof Error ? error.message : error)}`
+                return say("storeTag", { text: say("moveProblem", { text: String(error instanceof Error ? error.message : error) }).trim() })
               }
-            })
+            }))
             yield* Effect.promise(() => sayHidden(ctx, sessionID, text))
           }).pipe(Effect.catchCause((cause) => Effect.sync(() => console.error(`[apex.memory-import] store command failed: ${String(cause)}`)))),
       })

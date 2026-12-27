@@ -84,7 +84,8 @@ To try a checkout, point OpenCode at the directory: `{ "plugins": [{ "package": 
 - Remove no key silently. A retired key stays in the schema, does nothing, and its description says so.
 
 **Text**
-- Code, logs, commit messages and documentation are in English. Text the model reads (tool descriptions, prompts) stays short and in English. User-facing texts of the Desktop page exist in English and Spanish.
+- Code, logs, commit messages and documentation are in English. Text the model reads (tool descriptions, prompts) stays short and in English. Every text a person reads exists in English and Spanish and lives in a catalogue: `gui/*-text.ts` and `client/tui-*-text.ts` for the screens, `core/text/*-text.ts` for what the server writes (command descriptions, replies, notices, forms). Command names are never translated.
+- On the server, run what writes for a person inside `speaking(ctx, sessionID, …)` (`core/language.ts`) and read the words with `personSay` (`core/speaking.ts`). Outside it everything is English, so a model or a log never gets Spanish; a text that has both readers is written twice (`person` and `model`). `test/person-text.test.ts` fails on a missing translation or a loose sentence. How it works for the user: [docs/LANGUAGE.md](docs/LANGUAGE.md).
 - A statement in the documentation must be true in the code. When you change behaviour, change the page in the same commit.
 
 ## Documentation

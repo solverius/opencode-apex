@@ -160,6 +160,7 @@ import {
   type AskDeps,
   type HintDeps,
 } from "./core/advisor-ask.js"
+import { commandText, speaking } from "./core/language.js"
 
 // ---------------------------------------------------------------------------
 // Configuración
@@ -1543,7 +1544,7 @@ export function register(
           resource: c.resource,
           minutesAgo: Math.round((now - c.at) / 60_000),
         }))
-        const formID = await createForm(serverJson(directory), rootID, clashDraft(facts, writes, redact))
+        const formID = await createForm(serverJson(directory), rootID, speaking(ctx, rootID, () => clashDraft(facts, writes, redact)))
         if (!formID) return
         const form: PendingForm = {
           formID,
@@ -1575,7 +1576,7 @@ export function register(
         const directory = ctx.location?.directory ?? process.cwd()
         const reason = advisorFailoverSnapshot().lastFailure ?? "unknown"
         const until = new Date(openUntil).toISOString().slice(11, 16)
-        const formID = await createForm(serverJson(directory), rootID, breakerDraft(reason, until, redact))
+        const formID = await createForm(serverJson(directory), rootID, speaking(ctx, rootID, () => breakerDraft(reason, until, redact)))
         if (!formID) return
         const form: PendingForm = {
           formID,
@@ -1606,20 +1607,20 @@ export function register(
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "advisor-stats",
-        description: "Show the permission advisor's figures: decisions, model in use, pauses and quota limits",
+        description: commandText(ctx, "advisor-stats"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)
             const audit = yield* Effect.promise(() => loadAuditLog(ctx.storage))
             const now = Date.now()
-            const text = renderAdvisorStats({
+            const text = speaking(ctx, sessionID, () => renderAdvisorStats({
               audit,
               failover: advisorFailoverSnapshot(),
               blocked: advisorBlockedProviders(now, stateFile),
               breakerUntil: advisorBreakerUntil(now),
               now,
               maxEntries: MAX_AUDIT_ENTRIES,
-            })
+            }))
             // Respuesta de comando solo para la persona (core/hidden-messages.ts): sin turno del modelo.
             yield* Effect.promise(() => sayHidden(ctx, sessionID, text))
           }).pipe(

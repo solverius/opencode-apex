@@ -27,6 +27,11 @@ import { callbackToolDefinitions } from "./core/callback-tools.js"
 import { DEPRECATED_TOOL, deprecated, EVENTS_DEPRECATION, EVENTS_DEPRECATION_KEY } from "./core/deprecation.js"
 import { createBridgeLink } from "./core/bridge-link.js"
 import { sayHidden } from "./core/hidden-messages.js"
+import { speaking } from "./core/language.js"
+import { personSay } from "./core/speaking.js"
+import { EN as NOTICE_EN, ES as NOTICE_ES } from "./core/text/notices-text.js"
+
+const notice = personSay(NOTICE_EN, NOTICE_ES)
 
 interface EndpointsInput {
   readonly version: string
@@ -370,9 +375,7 @@ function endpointOf(input: EndpointsInput): ServerEndpoint {
 }
 
 /** Text the person reads once when the module is off but automations on the `apex` server exist (skills/apex-automation/SKILL.md says the same). */
-export const AUTOMATIONS_OFF_NOTICE =
-  'apex: you have OpenCode automations on the "apex" server, but modules.automations is off, so they never fire. ' +
-  'Turn it on in the apex settings (Automations) or set { "modules": { "automations": true } } in your global apex config.'
+export const AUTOMATIONS_OFF_NOTICE = NOTICE_EN.automationsOff
 
 /** One line for the person per process: logged, and left in the next idle root session (the server plugin has no toast). */
 function personNotice(ctx: Plugin.Context): Effect.Effect<(text: string) => void, never, Scope.Scope> {
@@ -394,7 +397,7 @@ function personNotice(ctx: Plugin.Context): Effect.Effect<(text: string) => void
               cell.pending.unshift(text)
               return
             }
-            await sayHidden(ctx, sessionID, text)
+            await sayHidden(ctx, sessionID, text === AUTOMATIONS_OFF_NOTICE ? speaking(ctx, sessionID, () => notice("automationsOff")) : text)
           } catch (error) {
             console.error(`[apex.automations] notice not delivered: ${String(error)}`)
           }

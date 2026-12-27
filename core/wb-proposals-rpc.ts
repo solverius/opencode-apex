@@ -8,6 +8,8 @@ import type { WbHandlers } from "./workbench-rpc.js"
 import { applyProposal, revertProposal, serialized, type ApplyDeps, type ProposalAdapter } from "./proposal-apply.js"
 import { PROPOSAL_STATUSES, readProposals, saveProposal, workbenchDirectory, type Autonomy, type Proposal, type ProposalKind } from "./proposals.js"
 import { stateDirectory } from "./server-endpoint.js"
+import { phrase } from "./speaking.js"
+import { PHRASES_ES } from "./text/hex-text.js"
 
 export interface ProposalsListInput {
   status?: string
@@ -50,11 +52,12 @@ const view = (p: Proposal) => ({
   kind: p.kind,
   mode: p.mode ?? null,
   ceiling: p.ceiling,
-  evidence: p.evidence,
+  // The Hex ones are kept in English; the other kinds quote the figures they come from.
+  evidence: phrase(PHRASES_ES, p.evidence),
   diff: p.diff,
   status: p.status,
   watch: p.watch ? { until: p.watch.until, revertProposed: p.revertProposed === true } : null,
-  ...(p.reason ? { reason: p.reason } : {}),
+  ...(p.reason ? { reason: phrase(PHRASES_ES, p.reason) } : {}),
 })
 
 const toApplyDeps = (deps: ProposalsDeps): ApplyDeps => ({
@@ -68,7 +71,7 @@ const toApplyDeps = (deps: ProposalsDeps): ApplyDeps => ({
   now: deps.now,
 })
 
-const failure = (result: { code: string; reason: string }) => ({ error: result.reason, code: result.code })
+const failure = (result: { code: string; reason: string }) => ({ error: phrase(PHRASES_ES, result.reason), code: result.code })
 const badInput = { error: "input must be an object", code: "bad-input" }
 const isObject = (value: unknown): boolean => typeof value === "object" && value !== null
 

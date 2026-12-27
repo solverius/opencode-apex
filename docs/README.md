@@ -13,6 +13,7 @@ Start with the [README](../README.md) for what apex is and how to install it. Th
 
 **Change a setting**
 - choose how much apex does on its own, in one place: [AUTONOMY.md](AUTONOMY.md);
+- read apex in my language, or fix one: [LANGUAGE.md](LANGUAGE.md);
 - find where settings live, which file wins, and what a repository may set: [CONFIG.md](CONFIG.md);
 - look up one key and its default: [All settings](CONFIG.md#all-settings);
 - use the settings page in the Desktop app or the terminal list (needs `"modules": { "ui": true }`): [SETTINGS.md](SETTINGS.md).

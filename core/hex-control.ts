@@ -10,6 +10,13 @@ import type { Dictation, Hex } from "./hex-source.js"
 import { changeState, readState } from "./hex-store.js"
 import { applyProposal, revertProposal, type ApplyDeps } from "./proposal-apply.js"
 import { readProposals, saveProposal, type Proposal } from "./proposals.js"
+import { personSay, phrase } from "./speaking.js"
+import { EN, ES, PHRASES_ES } from "./text/hex-text.js"
+
+const say = personSay(EN, ES)
+const tag = (text: string): string => say("tag", { text })
+/** What a pass wrote in English (state file, proposals, errors), for the person. */
+const told = (text: string): string => phrase(PHRASES_ES, text)
 
 export interface ControlDeps {
   readonly dir: string
@@ -92,12 +99,12 @@ export function createController(deps: ControlDeps): Controller {
       const out = await revertProposal(id, applyDeps())
       if (out.ok) undone.push(id.slice(0, 8))
     }
-    return undone.length > 0 ? `${result.text} · undone because the figures dropped: ${undone.join(", ")}` : result.text
+    return undone.length > 0 ? say("undoneDropped", { text: told(result.text), list: undone.join(", ") }) : told(result.text)
   }
 
   return {
     run(_trigger) {
-      if (running) return Promise.resolve("a pass is already running")
+      if (running) return Promise.resolve(say("alreadyRunning"))
       running = pass().finally(() => {
         running = undefined
       })
@@ -124,40 +131,40 @@ export function createController(deps: ControlDeps): Controller {
         samplePercent: c.samplePercent,
         minFailures: c.minFailures,
       })
-      return c.transcriber === "" ? `${text}\nNo transcription model is chosen (hexTuning.transcriber), so nothing runs and no audio leaves this machine.` : text
+      return c.transcriber === "" ? `${text}\n${say("noModel")}` : text
     },
     proposals() {
       const list = pending()
-      if (list.length === 0) return "[apex · hex] no proposals waiting"
-      return ["[apex · hex] proposals waiting (/apex-hex approve <n> or reject <n>; or the Proposals tab):", ...list.map((p, i) => `${i + 1}. ${p.diff.replace(/\n/g, " ")} — ${p.evidence}`)].join("\n")
+      if (list.length === 0) return tag(say("noProposals"))
+      return [tag(say("proposals")), ...list.map((p, i) => `${i + 1}. ${p.diff.replace(/\n/g, " ")} — ${told(p.evidence)}`)].join("\n")
     },
     async approve(which) {
       const p = pick(which)
-      if (!p) return "[apex · hex] no such proposal"
+      if (!p) return tag(say("noSuch"))
       const out = await applyProposal(p.id, "person", applyDeps())
-      return out.ok ? `[apex · hex] applied: ${p.diff.replace(/\n/g, " ")}` : `[apex · hex] not applied: ${out.reason}`
+      return out.ok ? tag(say("applied", { diff: p.diff.replace(/\n/g, " ") })) : tag(say("notApplied", { reason: told(out.reason) }))
     },
     reject(which) {
       const p = pick(which)
-      if (!p) return "[apex · hex] no such proposal"
+      if (!p) return tag(say("noSuch"))
       saveProposal(deps.proposals, { ...p, status: "rejected", updatedAt: deps.now() })
       changeState(deps.dir, (s) => void (!s.rejected.includes(String(p.payload.key)) && s.rejected.push(String(p.payload.key))))
-      return "[apex · hex] rejected; it will not be proposed again"
+      return tag(say("rejected"))
     },
     async undo() {
       const last = [...readState(deps.dir).learned].reverse().find((l) => !l.undoneAt)
-      if (!last) return "[apex · hex] nothing to undo"
+      if (!last) return tag(say("nothingToUndo"))
       const out = await revertProposal(last.id, applyDeps())
-      return out.ok ? `[apex · hex] undone: “${last.heard}” → ${last.term}${last.replaced ? ` (${last.replaced} is back)` : ""}. It will not be learned again.` : `[apex · hex] could not undo: ${out.reason}`
+      return out.ok ? tag(say("undone", { heard: last.heard, term: last.term, back: last.replaced ? say("isBack", { term: last.replaced }) : "" })) : tag(say("notUndone", { reason: told(out.reason) }))
     },
     stop() {
       stopRequested = true
       changeState(deps.dir, (s) => void (s.paused = true))
-      return "[apex · hex] stopped. `/apex-hex run` starts it again."
+      return tag(say("stopped"))
     },
     resume() {
       changeState(deps.dir, (s) => void delete s.paused)
-      return "[apex · hex] on"
+      return tag(say("on"))
     },
   }
 }
