@@ -505,7 +505,11 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         if (!server.extra) return { line: "[failed] that is not available on this call", look: true }
         // Creating or deleting a standing order goes through the same review as any risky order: it is held until the person's clear yes.
         if (action.type === "automation_create" || action.type === "automation_delete") {
-          const stop = await gate(action, action.type, action.type === "automation_delete" ? action.id : action.name, action.type === "automation_delete" ? `delete the automation ${action.id}` : `${action.name}\n${action.prompt}`, words)
+          // What acts later with nobody there, again and again, always goes through it, whatever its words say; and never out of a step nobody asked aloud.
+          if (words === "") return { line: "[failed] nobody asked for that aloud just now: ask the person first", look: true }
+          const when = action.type === "automation_create" ? Object.entries(action.when).map(([k, v]) => `${k} ${v}`).join() : ""
+          const order = action.type === "automation_delete" ? `delete the automation ${action.id}` : `${action.name} (${when}): ${action.prompt}`
+          const stop = await gate(action, action.type, action.type === "automation_delete" ? action.id : `${action.session ?? origin.sessionID}`, order, words, [...new Set(["leaves a standing order", ...risksOf(order)])])
           if (stop) return stop
         }
         const out = await server.extra.run(action, { origin: origin.sessionID, words })

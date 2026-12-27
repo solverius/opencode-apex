@@ -13,7 +13,7 @@
 
 import type { ButlerAction } from "./voice/butler.js"
 import type { ButlerExtras } from "./voice-call-butler.js"
-import type { RemoteServer } from "./voice-call-remote.js"
+import { plainLine, type RemoteServer } from "./voice-call-remote.js"
 import type { ServerJson } from "./ui-server.js"
 import { aliasOf } from "./voice-call-federation.js"
 
@@ -35,13 +35,23 @@ export interface ExtrasDeps {
   readonly handoff?: (key: string) => void
 }
 
+/** Words that say the person is talking about agents ("cambia el agente a plan", "switch to build", "modo plan"): "build the project" is not one of them. */
+const AGENT_WORD = /(^| )(agente?s?|agents?|modo|mode|cambia(r|lo|la)?|cambies?|pasa(lo|la)?|pon(lo|la|le)?|usa(r)?|switch|change|use|set|troque|mude|changer?|utilise|wechsle|wechsel|agenten|cambi|usi|агента?|режим)( |$)/
+
+/** The person named that agent in those words: its whole name, not a piece of another word, and as an agent. */
+export function namedAgent(words: string, agent: string): boolean {
+  const name = plain(agent)
+  const said = ` ${plain(words)} `
+  return name !== "" && said.includes(` ${name} `) && AGENT_WORD.test(said.replace(` ${name} `, " "))
+}
+
 const ok = (reply: { status: number } | null): boolean => !!reply && reply.status < 300
 
 function describe(a: Obj): string {
   const t = isObj(a.trigger) ? a.trigger : {}
   const when = text(t.type) === "at" ? `at ${text(t.at)}` : text(t.type) === "every" ? `every ${text(t.every)}` : text(t.type) === "cron" ? `cron ${text(t.cron)}` : text(t.type) === "event" ? "on an event" : text(t.type)
   const next = typeof a.nextDueAt === "number" || typeof a.nextDueAt === "string" ? ` | next ${String(a.nextDueAt).slice(0, 25)}` : ""
-  return `${text(a.id)} | ${cut(text(a.name), 60)} | ${when} | ${text(a.status)}${next}`
+  return `${plainLine(text(a.id), 100)} | ${plainLine(text(a.name), 60)} | ${plainLine(when, 100)} | ${plainLine(text(a.status), 30)}${next}`
 }
 
 export function createExtras(deps: ExtrasDeps): ButlerExtras {
@@ -50,7 +60,7 @@ export function createExtras(deps: ExtrasDeps): ButlerExtras {
       switch (action.type) {
         case "agent": {
           // The agent decides what a session may do: only one the person named in their own words of this turn, never one the butler picked.
-          if (!plain(context.words).split(" ").some((w) => w === plain(action.agent)) && !plain(context.words).includes(plain(action.agent))) return { line: `[failed] the person did not name the agent ${action.agent}: ask which agent they want` }
+          if (!namedAgent(context.words, action.agent)) return { line: `[failed] the person did not name the agent ${action.agent} as an agent: ask them to say it ("change the agent to …")` }
           const target = action.session ?? context.origin
           if (target === "") return { line: "[failed] name the session whose agent should change" }
           const at = deps.sessionJson(target)

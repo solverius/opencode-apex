@@ -7,7 +7,7 @@
  *                 requests the server asked the app to make, and which other servers the app holds.
  *   server → app  the reply of that call: commands for the helper (result, say, bye, stop…) and requests for the app to make on another
  *                 server (`relays`), which is how the butler reaches sessions of servers it has no connection to. The app only makes
- *                 requests that core/voice/relay-policy.ts allows.
+ *                 requests that gui/call-relay-policy.ts allows.
  *
  * Nothing here opens a socket, a file or a process. If the app stops syncing, core/wb-voice-call-rpc.ts hangs the call up after WINDOW_GONE_MS.
  */
@@ -17,6 +17,12 @@ import { withMeta, type HelperCommand } from "./voice/helper-protocol.js"
 import type { CallSnapshot } from "./voice/call.js"
 import type { CallAction, CallDaemonPort } from "./voice-call-client.js"
 import type { ServerJson } from "./ui-server.js"
+
+/** One line, short, with nothing that looks like a line of apex's own (`[person] …`): for text that another server wrote and the butler reads. */
+export const plainLine = (value: string, max = 200): string => {
+  const flat = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\[/g, "(").replace(/\]/g, ")").replace(/\s+/g, " ").trim()
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat
+}
 
 export interface RemoteServer {
   /** The app's key for it (`local`, or its address). */
@@ -37,6 +43,12 @@ export interface SyncInput {
   readonly state?: { readonly snapshot: CallSnapshot | null; readonly delegations?: readonly Delegation[]; readonly askCuts?: readonly AskCut[] }
   readonly answers?: ReadonlyArray<{ readonly id: string; readonly status: number; readonly json?: unknown }>
   readonly servers?: readonly RemoteServer[]
+  /** The call this is about (`call` of `call.remote.start`): a sync of another call is told that it is over. */
+  readonly call?: string
+  /** Grows by one with each new sync. A sync whose reply was lost is sent again as it was, with its number, and gets the same reply: nothing is applied or lost twice. */
+  readonly seq?: number
+  /** The session of this server the window shows now, or "". */
+  readonly view?: string
 }
 
 export interface SyncReply {
@@ -53,6 +65,8 @@ export interface RemoteBridge {
   servers(): readonly RemoteServer[]
   /** A `ServerJson` factory for a server of the app: its requests wait for the app. */
   relayJson(server: string): (directory: string) => ServerJson
+  /** The session of this server that the app's window shows, or "": it did not say, or it shows something else. */
+  view(): string
   /** The last snapshot the helper sent. */
   snapshot(): CallSnapshot | null
   /** The butler asked to pass the call to the butler of `server`. */
@@ -107,6 +121,10 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
   let closed = false
   let seq = 0
   let handoff: string | undefined
+  let view = ""
+  let lastSeq = 0
+  let lastReply: SyncReply | undefined
+  const active = (): boolean => !closed && latest?.phase !== "ended"
 
   const port: CallDaemonPort = {
     async post<T>(action: CallAction, body: Record<string, unknown>): Promise<T | null> {
@@ -129,8 +147,17 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
     port,
     servers: () => known,
     snapshot: () => latest,
+    view: () => view,
     sync(input) {
-      if (input.servers) known = input.servers.filter((s) => typeof s.key === "string" && s.key !== "").slice(0, 16).map((s) => ({ key: s.key.slice(0, 300), name: String(s.name ?? s.key).slice(0, 80) }))
+      if (typeof input.seq === "number") {
+        // The reply was lost on the way: the same one again.
+        if (input.seq === lastSeq && lastReply) return { ...lastReply, active: active() }
+        // An old request that arrives late: what it carried came in a newer copy.
+        if (input.seq < lastSeq) return { commands: [], relays: [], active: active() }
+        lastSeq = input.seq
+      }
+      if (typeof input.view === "string") view = input.view.slice(0, 200)
+      if (input.servers) known = input.servers.filter((s) => typeof s.key === "string" && s.key !== "").slice(0, 16).map((s) => ({ key: s.key.slice(0, 300), name: plainLine(String(s.name ?? s.key), 80) }))
       if (input.state) {
         latest = input.state.snapshot
         delegations.push(...(input.state.delegations ?? []))
@@ -142,7 +169,9 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
       }
       const asked = handoff
       handoff = undefined
-      return { commands: outbox.splice(0), relays: relays.splice(0), active: !closed && latest?.phase !== "ended", ...(asked !== undefined ? { handoff: { server: asked } } : {}) }
+      const reply: SyncReply = { commands: outbox.splice(0), relays: relays.splice(0), active: active(), ...(asked !== undefined ? { handoff: { server: asked } } : {}) }
+      if (typeof input.seq === "number") lastReply = reply
+      return reply
     },
     relayJson(server) {
       return (directory) => (method, path, body) =>
