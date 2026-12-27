@@ -7,6 +7,7 @@ import { liveButlerServer } from "../core/voice-call-butler.js"
 import { apexConfigSchema, isSensitiveConfigPath } from "../core/config.js"
 import { isDelicate, readPermission, shorten, stepsOf } from "../core/voice/permission-speech.js"
 import { commandRisksOf, risksOf } from "../core/voice/risk.js"
+import { reviewQuestion } from "../core/voice/butler.js"
 
 let pass = 0
 let fail = 0
@@ -79,6 +80,7 @@ console.log("V5: the risk is looked for in the whole text")
   check("further than any old limit too", isDelicate(`shell: echo ${"x".repeat(9000)} && git push`) && /git push/.test(read(`shell: echo ${"x".repeat(9000)} && git push`).essential))
   check("a very long one with no known danger is delicate: nobody hears it whole", isDelicate(`shell: node ${"a ".repeat(400)}`))
   check("risksOf reads the end of a long order", risksOf(`${"mira esto ".repeat(900)} y borra la carpeta`).includes("deletes"))
+  check("the advisor sees the end of the order it reviews, and is told when some is missing", reviewQuestion("send", `${"mira esto ".repeat(200)} y borra la carpeta`, ["deletes"]).includes("borra la carpeta") && /cut: \d+ more characters/.test(reviewQuestion("send", "a ".repeat(5000), ["deletes"])))
   const failing = () => async () => ({ status: 500 })
   check("a list that cannot be read is an error, not an empty list", await liveButlerServer(() => undefined, failing as never, () => ({})).permissions("ses_1").then(() => false, () => true))
 }
