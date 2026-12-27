@@ -30,8 +30,7 @@
     "automation",
     "webhooks",
     "opentunnel",
-    "voice",
-    "dictation"
+    "voice"
   ],
   "engines": {
     "opencode": ">=2.6.0"

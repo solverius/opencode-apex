@@ -34,7 +34,7 @@ The agent now uses `apex_cred_*` tools instead of `cred_*`. `extras.credentialUs
 
 ## Events became automations
 
-- Automations get events from the stdio MCP server `apex`, with triggers such as `{ type: "event", server: "apex", event: "opencode.event", args }`. Old `apex.event` automations keep working. See [AUTOMATIONS.md](AUTOMATIONS.md).
+- Automations get events from the MCP server `apex` (since 2.4.42 one server for every project, in the apex daemon; before, one stdio process per project), with triggers such as `{ type: "event", server: "apex", event: "opencode.event", args }`. Old `apex.event` automations keep working. See [AUTOMATIONS.md](AUTOMATIONS.md).
 - `apex_webhook` still works but is deprecated: replace it with `apex_callback_create`. **Subscriptions were removed in 2.4.42** (`apex_subscribe`, `apex_unsubscribe`, `apex_list_subscriptions`, `events.subscriptions`, `events.routing`): a config that still has the two keys loads, ignores them and warns once. Turn each subscription into an automation: the filter becomes the trigger `args`, the prompt template becomes the action prompt.
 
   Before (apex config, 2.4.41 and earlier):

@@ -939,7 +939,7 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 | `extras.astGrep.environment` | `{}` | record | Global | Environment variables for the server. Each value is a reference; never shown. |
 | `extras.mcp` | `{}` | record | Global | Rarely needed: OpenCode has mcp.servers in opencode.json. Only useful to share servers inside one apex config. |
 
-### Events, tools.run and subscriptions (`events`)
+### Events and tools.run (`events`)
 
 | Key | Default | Values | Scope | What it does |
 | --- | --- | --- | --- | --- |
