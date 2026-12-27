@@ -125,6 +125,8 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
   let hostKey = ""
   let ended = false
   let handoff: string | undefined
+  /** The person hung up: a handoff that arrives now is not followed. */
+  let hungUp = false
   let crossServer = false
   let sessionID = ""
   let directory = ""
@@ -249,7 +251,8 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
     const path = typeof request.path === "string" ? request.path : ""
     const known = host.servers().find((s) => s.key === server && s.ready)
     if (!crossServer || !known || server === hostKey || (method !== "GET" && method !== "POST") || !relayAllowed(method, path)) return answer(403)
-    const said = words.filter((w) => host.now() - w.at < WORDS_MS).map((w) => w.text).join(" . ")
+    // A server on another machine also names the voice server, which writes down what the person said: its word is not enough to change an agent elsewhere.
+    const said = host.sameMachine(hostKey) ? words.filter((w) => host.now() - w.at < WORDS_MS).map((w) => w.text).join(" . ") : ""
     const body = method === "POST" ? relayBody(path, request.body, said) : undefined
     const folder = typeof request.directory === "string" ? request.directory : ""
     // OpenCode loads a project's own configuration from the folder it is asked about: only one its own server named.
@@ -302,7 +305,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
         unanswered = undefined
         if (Array.isArray(out.commands)) for (const command of out.commands) if (isObj(command)) send(command)
         if (Array.isArray(out.relays)) for (const request of out.relays) if (isObj(request)) void relay(request)
-        if (isObj(out.handoff) && typeof out.handoff.server === "string") handoff = keyOf(out.handoff.server)
+        if (isObj(out.handoff) && typeof out.handoff.server === "string" && !hungUp) handoff = keyOf(out.handoff.server)
         // The call is over there: hung up from another window (the helper was just sent `stop`), or the server started again and knows of none.
         if (out.active === false) {
           const told = Array.isArray(out.commands) && out.commands.some((c) => isObj(c) && c.op === "stop")
@@ -379,6 +382,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
       const over = (): boolean => ended || mine !== generation
       dest = input.dest
       proc = undefined
+      hungUp = false
       callID = ""
       words = []
       ended = false
@@ -465,6 +469,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
     stop() {
       if (!running) return
       // The person hangs up: the call goes nowhere else.
+      hungUp = true
       handoff = undefined
       // Nothing has started yet: `start` sees it and lets go of what comes.
       if (!proc) return finish()

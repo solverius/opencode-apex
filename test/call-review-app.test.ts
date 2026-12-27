@@ -151,13 +151,14 @@ console.log("what another server may ask the app to do")
   check("a model, with only its fields", JSON.stringify(w.requests.find((r) => r.path.endsWith("/model"))?.body) === '{"model":{"providerID":"p","id":"m"}}')
   w.call.stop()
 }
-{
+for (const hostKey of ["local", FAR]) {
   let step = 0
   const answers: Obj[] = []
   const w = world({
+    hostKey,
     sync: (input) => {
       answers.push(...(input.answers ?? []))
-      const server = input.servers.find((s: Obj) => s.name === "Mi PC").key
+      const server = input.servers.find((s: Obj) => s.name === (hostKey === "local" ? "workshop" : "Mi PC")).key
       step++
       if (step === 2) return { commands: [], active: true, relays: [{ id: "a", server, directory: "", method: "GET", path: "/api/session?limit=5" }] }
       if (answers.some((a) => a.id === "a") && !answers.some((a) => a.id === "b")) return { commands: [], active: true, relays: step > 50 ? [] : [{ id: "b", server, directory: "/known", method: "GET", path: "/api/permission/request" }, { id: "c", server, directory: "", method: "POST", path: "/api/session/ses_1/agent", body: { agent: "plan" } }] }
@@ -168,8 +169,11 @@ console.log("what another server may ask the app to do")
   w.children[0]!.emit({ ev: "state", snapshot: { phase: "listening", muted: false, elapsedMs: 1, heard: "", said: "", model: "M" }, delegations: [{ id: "d", request: "cambia el agente a plan", heard: true }] })
   await until(() => answers.some((a) => a.id === "c"))
   check("a folder that server gave for a session is fine", answers.find((a) => a.id === "b")?.status === 200 && w.requests.some((r) => r.directory === "/known"), answers)
-  check("and the agent the person said aloud", answers.find((a) => a.id === "c")?.status === 200, answers)
+  if (hostKey === "local") check("and, for the butler of this computer, the agent the person said aloud", answers.find((a) => a.id === "c")?.status === 200, answers)
+  else check("another machine's butler changes no agent elsewhere: its own voice server is who says what the person said", answers.find((a) => a.id === "c")?.status === 403, answers)
   w.call.stop()
+}
+{
   const off = asking((token) => [{ server: token("Mi PC"), method: "GET", path: "/api/session" }])
   const closed = world({ sync: off.sync, crossServer: false })
   await closed.start()
@@ -222,6 +226,14 @@ console.log("no helper stays with the microphone open")
   w.call.stop()
   await until(() => !w.call.active())
   check("the person hangs up during a handoff: nobody else is called", w.handoffs.length === 0, w.handoffs)
+  let late = false
+  const slow = world({ sync: (i) => ({ commands: [], relays: [], active: true, ...(late ? { handoff: { server: i.servers.find((s: Obj) => s.name === "workshop").key } } : {}) }) })
+  await slow.start()
+  await wait(50)
+  slow.call.stop()
+  late = true
+  await until(() => !slow.call.active())
+  check("nor when it arrives just after", slow.handoffs.length === 0, slow.handoffs)
   const passes = world({ sync: (i) => ({ commands: [], relays: [], active: true, ...(i.seq === 1 ? { handoff: { server: i.servers.find((s: Obj) => s.name === "workshop").key } } : {}) }) })
   await passes.start()
   await wait(80)
