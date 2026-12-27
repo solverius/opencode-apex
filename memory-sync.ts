@@ -30,6 +30,7 @@ import {
   type SyncPaths,
 } from "./core/memory-sync-cycle.js"
 import { isConsolidationActive } from "./learn.js"
+import { liveDir, readPointer } from "./core/memory-home.js"
 import { redactHandler } from "./redact.js"
 
 export interface MemorySyncOptions {
@@ -150,7 +151,12 @@ export function createController(
   }
   return {
     run,
-    status: () => statusText(config, readSyncState(paths.stateDir), Date.now(), cell.running !== undefined, redactOn() ? "" : PUSH_DISABLED_NO_REDACT),
+    status: () => {
+      // Which folder this machine syncs (2.4.42): the one the memory is in now, and whether its docs/ go along.
+      const pointer = readPointer()
+      const where = `\nlocal store: ${pointer ? `${pointer.store} (${liveDir(paths.wikiDir)})` : paths.wikiDir}${paths.docsDir !== undefined && pointer?.store !== "apex" ? ", docs/ synced" : ", docs/ not synced"}`
+      return statusText(config, readSyncState(paths.stateDir), Date.now(), cell.running !== undefined, redactOn() ? "" : PUSH_DISABLED_NO_REDACT) + where
+    },
     writeTick: async (now = Date.now()) => {
       const newest = newestSyncedMtime(paths.wikiDir)
       if (newest <= cell.handledMtime || now - newest < WRITE_QUIET_MS) return undefined

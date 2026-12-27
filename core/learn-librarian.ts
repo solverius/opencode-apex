@@ -36,6 +36,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { ensureHelperDirectory } from "./helper-dir.js"
 import { ensureArchived } from "./quiet-sessions.js"
 import { join } from "node:path"
+import { liveDir } from "./memory-home.js"
 import { Effect } from "effect"
 import type { Scope } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
@@ -175,7 +176,7 @@ export function entityPageTemplate(name: string): string {
   return `# ${title}\n\n## facts\n\n## prefers\n\n## avoid\n\n## links\n`
 }
 
-const WIKI_INDEX = [
+export const WIKI_INDEX = [
   "# Wiki index",
   "Entities: entities/<Name>.md, one page per entity. Update in place, never duplicate.",
   "Sections: facts / prefers / avoid / links. Relations: [[Entity]]. Max 25 lines per page.",
@@ -185,6 +186,7 @@ const WIKI_INDEX = [
 
 /** Crea la estructura de la wiki (entities/, log/) y su índice. No pisa un índice que ya exista. */
 export function wikiBootstrap(wikiDir: string): void {
+  wikiDir = liveDir(wikiDir)
   mkdirSync(join(wikiDir, "entities"), { recursive: true })
   mkdirSync(join(wikiDir, "log"), { recursive: true })
   const index = join(wikiDir, "entities", "_index.md")

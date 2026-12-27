@@ -26,6 +26,7 @@
 
 import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { liveDir } from "./memory-home.js"
 import { join } from "node:path"
 
 export const APEX_RECALL_META = "apexRecall"
@@ -288,6 +289,7 @@ const cache = new Map<string, { readonly signature: string; readonly index: Reca
  * rebuilds the index too. Costs one stat per page per call; texts are read only on a rebuild.
  */
 export function loadRecallIndex(dir: string, extra?: RecallExtra): RecallIndex {
+  dir = liveDir(dir)
   const listed: { path: string; file: string; mtime: number; size: number }[] = []
   for (const folder of ["entities", "log"]) {
     for (const name of markdownFiles(join(dir, folder))) {

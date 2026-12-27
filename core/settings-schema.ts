@@ -209,7 +209,7 @@ const DESCRIPTIONS: Record<string, string> = {
   "hexTuning.maxAudioMinutesPerDay": "Most minutes of audio sent to the transcription model in a day.",
   "hexTuning.extraSamples": "Optional folder of more recordings: *.jsonl lines {t, file, dur_s, text} next to their WAV files, as voice calls save them. Empty: Hex's own only.",
   "hexTuning.onBattery": "Work while the computer runs on battery. Off: it waits for the charger (Linux only: elsewhere apex cannot tell).",
-  "memory.store": "Apex: apex's own folder; opencode: the layout of OpenCode's home memory. /apex-memory-store moves it by copy.",
+  "memory.store": "Where memory lives: apex's folder or OpenCode's. Changing this moves nothing: run /apex-memory-store move.",
   "memory.import.claude.enabled": "Copies Claude Code memories into the wiki in the background. It never writes into ~/.claude.",
   "memory.import.claude.intervalMinutes": "Minutes between two imports (at least 5).",
   "memory.sources": "Folders or files of notes used as memory, as a JSON list of path, optional glob and mode. Index reads them in place; ingest sends changes to the librarian for the wiki.",

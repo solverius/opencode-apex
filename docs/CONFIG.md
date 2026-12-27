@@ -1089,7 +1089,7 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 
 | Key | Default | Values | Scope | What it does |
 | --- | --- | --- | --- | --- |
-| `memory.store` | `"apex"` | `apex`, `opencode` | Global | Apex: apex's own folder; opencode: the layout of OpenCode's home memory. /apex-memory-store moves it by copy. |
+| `memory.store` | `"apex"` | `apex`, `opencode` | Global | Where memory lives: apex's folder or OpenCode's. Changing this moves nothing: run /apex-memory-store move. |
 | `memory.import.claude.enabled` | `false` | boolean | Global | Copies Claude Code memories into the wiki in the background. It never writes into ~/.claude. |
 | `memory.import.claude.intervalMinutes` | `60` | 5… | Global | Minutes between two imports (at least 5). |
 | `memory.sources` | `[]` | array | Global | Folders or files of notes used as memory, as a JSON list of path, optional glob and mode. Index reads them in place; ingest sends changes to the librarian for the wiki. |
