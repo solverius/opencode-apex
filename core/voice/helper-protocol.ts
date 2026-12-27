@@ -51,6 +51,7 @@ export type HelperEvent =
 type Obj = Record<string, unknown>
 const isObj = (value: unknown): value is Obj => value !== null && typeof value === "object" && !Array.isArray(value)
 const str = (value: unknown, max: number): string => (typeof value === "string" ? value.slice(0, max) : "")
+const PHASES = ["connecting", "listening", "hearing", "thinking", "speaking", "ended"]
 const list = (value: unknown, max: number): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string").slice(0, max).map((v) => v.slice(0, 200)) : [])
 
 /** One line from the app, or null when it is not a command the helper knows. */
@@ -124,7 +125,7 @@ export function parseEvent(line: string): HelperEvent | null {
     case "failed":
       return { ev: "failed", code: str(raw.code, 40) || "failed", error: str(raw.error, 300) }
     case "state":
-      return { ev: "state", snapshot: isObj(raw.snapshot) ? (raw.snapshot as unknown as CallSnapshot) : null, delegations: Array.isArray(raw.delegations) ? (raw.delegations.filter(isObj) as unknown as Delegation[]) : [], ...(Array.isArray(raw.askCuts) ? { askCuts: raw.askCuts.filter(isObj) as unknown as AskCut[] } : {}) }
+      return { ev: "state", snapshot: isObj(raw.snapshot) && typeof raw.snapshot.phase === "string" && PHASES.includes(raw.snapshot.phase) ? (raw.snapshot as unknown as CallSnapshot) : null, delegations: Array.isArray(raw.delegations) ? (raw.delegations.filter(isObj) as unknown as Delegation[]) : [], ...(Array.isArray(raw.askCuts) ? { askCuts: raw.askCuts.filter(isObj) as unknown as AskCut[] } : {}) }
     case "request": {
       const id = str(raw.id, 100)
       const path = str(raw.path, 500)
