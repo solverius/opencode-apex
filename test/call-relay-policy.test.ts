@@ -17,10 +17,12 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 }
 
 console.log("for the butler of another server")
-for (const [m, p] of [["GET", "/api/session?limit=100&search=x"], ["GET", "/api/session/ses_1"], ["GET", "/api/session/ses_1/message?limit=30"], ["GET", "/api/session/ses_1/permission"], ["GET", "/api/permission/request"], ["GET", "/api/form"], ["GET", "/api/session/active"], ["POST", "/api/session"], ["POST", "/api/session/ses_1/prompt"], ["POST", "/api/session/ses_1/interrupt"], ["POST", "/api/session/ses_1/model"], ["POST", "/api/session/ses_1/agent"]] as const) check(`${m} ${p} is allowed`, relayAllowed(m, p))
+for (const [m, p] of [["GET", "/api/session?limit=100&search=x"], ["GET", "/api/session/ses_1"], ["GET", "/api/session/ses_1/message?limit=30"], ["GET", "/api/session/ses_1/permission"], ["GET", "/api/permission/request"], ["GET", "/api/form"], ["GET", "/api/session/active"], ["POST", "/api/session/ses_1/prompt"], ["POST", "/api/session/ses_1/interrupt"], ["POST", "/api/session/ses_1/model"], ["POST", "/api/session/ses_1/agent"]] as const) check(`${m} ${p} is allowed`, relayAllowed(m, p))
 for (const [m, p] of [
   ["POST", "/api/session/ses_1/permission/p1/reply"],
   ["POST", "/api/session/ses_1/form/f1/reply"],
+  // A session is made with the permissions its request says: never for another server.
+  ["POST", "/api/session"],
   ["DELETE", "/api/session/ses_1"],
   ["PATCH", "/api/session/ses_1"],
   ["POST", "/api/experimental/automation"],

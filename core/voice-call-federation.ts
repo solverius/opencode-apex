@@ -9,11 +9,12 @@
  *   - The permissions there are answered on that server's screen: they come back as `screenOnly`, `allow` and `answer` refuse. A spoken yes
  *     is decided by the call's logic on the call's own server and never reaches another one.
  *   - `new_session`, `projects`, memory, the advisor and the butler's own session stay on the butler's server.
+ *   - What the other server wrote (titles, folders, what a permission says) is cut to one plain line: it cannot pass for a line of apex's own.
  * The app only makes the requests gui/call-relay-policy.ts allows; the server whose session it is applies its own permissions to each.
  */
 
 import type { Ask, ButlerServer } from "./voice-call-butler.js"
-import type { RemoteBridge } from "./voice-call-remote.js"
+import { plainLine, type RemoteBridge } from "./voice-call-remote.js"
 import type { ServerJson } from "./ui-server.js"
 
 const SEP = "~"
@@ -27,12 +28,15 @@ export function aliasOf(key: string): string {
 
 export const compose = (key: string, id: string): string => `${aliasOf(key)}${SEP}${id}`
 
-const cut = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max)}…` : value)
+/** An id another server gives: anything else could carry text into the butler's lists. */
+const ID = /^[A-Za-z0-9_.-]{1,120}$/
 
 export interface FederationDeps {
   /** Builds the full butler server of another server of the app, over requests that go through the app. */
   readonly make: (json: (directory: string) => ServerJson) => ButlerServer
   readonly crossServer: () => boolean
+  /** The butler's own helper folder: it does not exist on another server, so it is not sent there. */
+  readonly helperFolder?: () => string
 }
 
 export function federate(primary: ButlerServer, bridge: RemoteBridge, deps: FederationDeps): ButlerServer {
@@ -44,8 +48,8 @@ export function federate(primary: ButlerServer, bridge: RemoteBridge, deps: Fede
           let server = cache.get(s.key)
           if (!server) {
             const relay = bridge.relayJson(s.key)
-            // The directory the butler's own code passes is its helper folder, which does not exist there.
-            server = deps.make(() => relay(""))
+            // The butler's own code passes its helper folder, which does not exist there, or the folder of the session: permissions and forms are listed per folder.
+            server = deps.make((directory) => relay(directory === deps.helperFolder?.() ? "" : directory))
             cache.set(s.key, server)
           }
           return { key: s.key, alias: aliasOf(s.key), name: s.name, server }
@@ -62,7 +66,7 @@ export function federate(primary: ButlerServer, bridge: RemoteBridge, deps: Fede
     return { server: primary, id }
   }
 
-  const screen = (asks: Ask[], alias: string, name: string): Ask[] => asks.map((a) => ({ ...a, id: `${alias}${SEP}${a.id}`, sessionID: `${alias}${SEP}${a.sessionID}`, line: `[on ${name}] ${a.line}`, screenOnly: true }))
+  const screen = (asks: Ask[], alias: string, name: string): Ask[] => asks.map((a) => ({ ...a, id: `${alias}${SEP}${a.id}`, sessionID: `${alias}${SEP}${a.sessionID}`, line: `[on ${name}] ${plainLine(a.line, 1000)}`, ...(a.message ? { message: plainLine(a.message, 300) } : {}), screenOnly: true }))
 
   return {
     ...primary,
@@ -78,7 +82,7 @@ export function federate(primary: ButlerServer, bridge: RemoteBridge, deps: Fede
     async info(id) {
       const r = route(id)
       const info = await r.server.info(r.id)
-      return info && r.name ? { ...info, title: `${info.title} (${r.name})` } : info
+      return info && r.name ? { ...info, title: `${plainLine(info.title, 80)} (${r.name})`, directory: plainLine(info.directory, 500) } : info
     },
     async permissions(id) {
       const at = id.indexOf(SEP)
@@ -112,10 +116,10 @@ export function federate(primary: ButlerServer, bridge: RemoteBridge, deps: Fede
       const more = await Promise.all(
         others().map(async (o) => {
           const lines = await Promise.race([o.server.sessions(query).catch(() => [] as string[]), new Promise<string[]>((done) => setTimeout(() => done([]), 5000))])
-          return lines.slice(0, 8).map((line) => {
+          return lines.flatMap((line) => {
             const [id = "", title = "", ...rest] = line.split(" | ")
-            return [`${o.alias}${SEP}${id}`, cut(`${title} (server: ${o.name})`, 100), ...rest].join(" | ")
-          })
+            return ID.test(id) ? [[`${o.alias}${SEP}${id}`, `${plainLine(title, 80)} (server: ${o.name})`, ...rest.map((part) => plainLine(part, 300))].join(" | ")] : []
+          }).slice(0, 8)
         }),
       )
       return [...own, ...more.flat()]
@@ -133,7 +137,7 @@ export function federate(primary: ButlerServer, bridge: RemoteBridge, deps: Fede
       const more = await Promise.all(others().map(async (o) => ({ o, set: await Promise.race([o.server.active().catch(() => null), new Promise<null>((done) => setTimeout(() => done(null), 4000))]) })))
       if (own === null) return null
       const all = new Set(own)
-      for (const { o, set } of more) if (set) for (const id of set) all.add(`${o.alias}${SEP}${id}`)
+      for (const { o, set } of more) if (set) for (const id of set) if (ID.test(id)) all.add(`${o.alias}${SEP}${id}`)
       return all
     },
   }

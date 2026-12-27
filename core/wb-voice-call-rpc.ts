@@ -4,7 +4,7 @@
  *   - call.status: `{ enabled, available, name?, protocol?, code?, error? }` from the config and the OpenCode config file; no daemon.
  *   - call.start `{ sessionID, directory, lang }`: starts the call in the daemon (audio and socket live there) and a pump here.
  *   - call.state: the pump's last snapshot, `{ snapshot, active, sessionID }`. A window that stops asking for 15 s hangs the call up.
- *   - call.mute `{ muted }`, call.stop.
+ *   - call.mute `{ muted }`, call.stop (`{ call }`: only if it is that one).
  *   - call.toggle `{ lang? }` (2.4.32, the keyboard shortcut through `apex-call`, bin/apex-call.mjs): a call running → hangs it up; none →
  *     starts one for the last active session (or with none, if there is a butler), with no window: that call is not hung up for lack of
  *     polls. The silence and long-work hang-ups and the daemon's MAX_CALL_MS bound it; a backstop here covers a daemon that never does.
@@ -20,7 +20,7 @@
 
 import type { ApexConfig } from "./config.js"
 import { helpersDirectory } from "./helper-dir.js"
-import { serverJson } from "./ui-server.js"
+import { serverJson, type ServerJson } from "./ui-server.js"
 import { createConsent, type Consent } from "./voice-call-consent.js"
 import { loadPersona, runVoiceTool, VOICE_TOOLS_AT_ONCE, type Persona, type PersonaPort } from "./voice-call-persona.js"
 import { modeOf, type CallMode } from "./voice/persona.js"
@@ -30,6 +30,7 @@ import { callDaemonPort, type CallDaemonPort } from "./voice-call-client.js"
 import { createCreatedWatch, sessionDoneLine, type CreatedWatch } from "./voice-call-created.js"
 import { daemonHome } from "../daemon/shared.js"
 import { resolveServerEndpoint } from "./server-endpoint.js"
+import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { createRouteBook, type RouteBook, type RouteInput } from "./voice-call-route.js"
 import { compose, federate, aliasOf } from "./voice-call-federation.js"
@@ -145,6 +146,12 @@ export interface CallStore {
 }
 
 export interface Running {
+  /** Its own name, for a call the app makes: what the app says about another call (one that ended, another window's) does not touch this one. */
+  readonly id: string
+  /** Where its work goes: this server's sessions, and in a call the app makes those of the app's other servers too. */
+  readonly session: SessionPort
+  /** The questions about permissions said so far: the session each one was found through. */
+  readonly asked: Map<string, string>
   /** Where this call's commands go: the daemon, or (a call the Desktop app makes) the queue the app empties (core/voice-call-remote.ts). */
   readonly port: CallDaemonPort
   readonly remote?: RemoteBridge
@@ -224,7 +231,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     // The recent talk, as context only: through the redaction engine (without one nothing is added), cut again here, and off with voice.call.recentChat.
     const chat = chatFor(d)
     // A permission's card in front of the person's eyes counts as read, whatever was heard of it. A held order has no card.
-    const answer: SpokenAnswer | null = d.answer ? { ...d.answer, read: d.answer.read || (d.answer.tag === "permission" && inView(call)) } : null
+    const answer: SpokenAnswer | null = d.answer ? { ...d.answer, read: d.answer.read || (d.answer.tag === "permission" && inView(call, d.answer.ask)) } : null
     const turn = call.butler ? await call.butler.turn(request, reading, d.heard !== false, d.hints ?? [], chat, answer).catch(() => null) : null
     if (call.stopped) return
     // Mode session: a question about a permission is waiting for the person's words, which code reads (core/voice-call-consent.ts).
@@ -312,7 +319,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     let found = work.watch === true
     call.busy++
     try {
-      if (work.watch || (await deps.session.prompt(sessionID, directory, text))) {
+      if (work.watch || (await call.session.prompt(sessionID, directory, text))) {
         const began = deps.now()
         const until = began + DELEGATION_MAX_MS
         let next = began + WAIT_FIRST_MS
@@ -322,11 +329,11 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         let unchanged = 0
         while ((!call.stopped || kept) && deps.now() < until) {
           await deps.sleep(POLL_MS)
-          const messages = messagesOf(await deps.session.messages(sessionID, directory))
+          const messages = messagesOf(await call.session.messages(sessionID, directory))
           const progress = progressOf(messages, text)
           // Followed only, or so long that the request is no longer among the messages read: over when the session stops.
-          if (found && !progress.found && (await deps.session.working?.(sessionID, directory)) === false) {
-            spoken = speechOf(lastSaid(messagesOf(await deps.session.messages(sessionID, directory))), RESULT_SPEECH_MAX, call.lang) || spoken
+          if (found && !progress.found && (await call.session.working?.(sessionID, directory)) === false) {
+            spoken = speechOf(lastSaid(messagesOf(await call.session.messages(sessionID, directory))), RESULT_SPEECH_MAX, call.lang) || spoken
             break
           }
           found ||= progress.found
@@ -341,12 +348,14 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
           const question = call.butler ? await call.butler.asks(sessionID).catch(() => null) : call.consent ? await call.consent.asks(sessionID).catch(() => null) : null
           if (question && !call.stopped) {
             // The daemon knows this speech is a permission question: it tells which words follow it, and if it is cut off, and says it again.
-            await call.port.post("say", { text: question, ...metaBody(call.butler ? call.butler.lastAsk?.() : call.consent?.lastAsk()) }, false)
+            const about = call.butler ? call.butler.lastAsk?.() : call.consent?.lastAsk()
+            if (about) call.asked.set(about.id, sessionID)
+            await call.port.post("say", { text: question, ...metaBody(about) }, false)
             before = "permission"
             next = deps.now() + waitGap(1)
             continue
           }
-          const asks = (await deps.session.waiting?.(sessionID, directory)) === true
+          const asks = (await call.session.waiting?.(sessionID, directory)) === true
           if (!(asks && before !== "permission") && (deps.now() < next || deps.now() < call.quietUntil)) continue
           const doing: Doing = asks ? "permission" : !found ? "queued" : progress.tool === "" ? "thinking" : doingOf(progress.tool)
           const reply = await call.port.post<{ ok?: boolean }>("progress", { id, text: waitLine(call.lang, doing, said, before, asks && (call.butler?.canAnswer?.(sessionID) === true || call.consent?.canAnswer(sessionID) === true)) }, false)
@@ -385,7 +394,8 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       if (!reply) return fail("daemon", "The apex daemon is not available.")
       if (reply.ok !== true) return fail(reply.code ?? "failed", reply.error ?? "The call could not start.")
     }
-    const call: Running = { port, ...(remote ? { remote: remote.bridge } : {}), sessionID, directory, lang, headless, mode, ...(persona ? { persona } : {}), tools: 0, startedAt: deps.now(), lastSeen: deps.now(), snapshot: null, stopped: false, seenEnded: false, busy: 0, plans: 0, quietUntil: 0 }
+    const id = randomUUID()
+    const call: Running = { id, session: remote ? appSessionPort(deps.session, remote.bridge, () => deps.config()?.call.crossServer !== false) : deps.session, asked: new Map(), port, ...(remote ? { remote: remote.bridge } : {}), sessionID, directory, lang, headless, mode, ...(persona ? { persona } : {}), tools: 0, startedAt: deps.now(), lastSeen: deps.now(), snapshot: null, stopped: false, seenEnded: false, busy: 0, plans: 0, quietUntil: 0 }
     // Mode session: the voice talks to the open session and no other agent exists, so no butler and no extra session.
     call.butler =
       mode === "butler"
@@ -396,7 +406,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     deps.callTool?.(true)
     void pump(call)
     deps.changed?.()
-    return remote ? { ok: true, helper: { ...remote.helper, context } } : { ok: true }
+    return remote ? { ok: true, call: id, helper: { ...remote.helper, context } } : { ok: true }
   }
 
   /**
@@ -405,7 +415,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
    * counts as not read: it is asked again, only the essentials.
    */
   function cutQuestion(call: Running, cut: { essential: boolean; ask?: string }): void {
-    if (cut.essential || inView(call)) {
+    if (cut.essential || inView(call, cut.ask)) {
       call.butler?.cutAsk?.()
       return
     }
@@ -413,8 +423,14 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     call.consent?.unread(cut.ask)
   }
 
-  /** The call's window is open and asking for the state: the card of the permission is in front of the person. */
-  const inView = (call: Running): boolean => !call.headless && deps.now() - call.lastSeen < WINDOW_VISIBLE_MS
+  /**
+   * The card of the permission is in front of the person. A call of the daemon: its window is open and asking for the state. A call the app
+   * makes syncs all the time, whatever the window shows, so there the window must be showing the session that asks.
+   */
+  const inView = (call: Running, ask?: string): boolean => {
+    if (call.headless || deps.now() - call.lastSeen >= WINDOW_VISIBLE_MS) return false
+    return !call.remote || (ask !== undefined && call.remote.view() !== "" && call.remote.view() === call.asked.get(ask))
+  }
 
   async function hangUp(call: Running): Promise<void> {
     call.stopped = true
@@ -447,10 +463,9 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       }
       await deps.sleep(PUMP_MS)
     }
-    if (call.plans === 0) {
-      call.butler?.close()
-      call.remote?.close()
-    }
+    if (call.plans === 0) call.butler?.close()
+    // Nobody syncs any more: what a plan still asks of another server gets no answer at once, instead of a wait.
+    call.remote?.close()
     deps.callTool?.(false)
     if (store.running === call && call.snapshot?.phase === "ended") {
       // Keep the ended state readable until the window has seen it, then forget the call.
@@ -482,26 +497,32 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       const cfg = deps.config()!
       if (cfg.call.desktop?.enabled === false) return fail("desktop-off", "The app does not make calls here (voice.call.desktop.enabled is off).")
       const pump = input?.pump !== false
-      if (pump && store.running && !store.running.stopped) return fail("in-call", "A call is already running.")
+      // `starting`: two windows (or a window and the shortcut) at once, before either has a call in `running`.
+      if (pump && (store.starting || (store.running && !store.running.stopped))) return fail("in-call", "A call is already running.")
       const resolved = deps.resolve(cfg.call.model)
       if (!resolved.ok) return fail(resolved.code, resolved.error)
-      const credential = await credentialFor(resolved.target, cfg.call.desktop?.credential ?? "temporary", input?.sameMachine === true, deps.fetch)
-      if (!credential.ok) return fail(credential.code, credential.error)
-      const lang = typeof input?.lang === "string" && input.lang !== "" ? input.lang : "en"
-      const helper = { lang, config: await callConfigOf(cfg), target: credential.target, credential: credential.kind }
-      if (!pump) return { ok: true, helper: { ...helper, context: { mode: "session" } } }
-      const sessionID = typeof input?.sessionID === "string" ? input.sessionID : ""
-      const mode = modeOf(cfg.call.mode, input?.mode)
-      if (sessionID === "" && mode !== "butler") return fail("no-session", "Open a session first.")
-      const bridge = createRemoteBridge({ model: resolved.target.name })
-      if (Array.isArray(input?.servers)) bridge.sync({ servers: input.servers })
-      return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode, { bridge, helper, ...(typeof input?.originServer === "string" && input.originServer !== "" ? { originServer: input.originServer } : {}) })
+      if (pump) store.starting = true
+      try {
+        const credential = await credentialFor(resolved.target, cfg.call.desktop?.credential ?? "temporary", input?.sameMachine === true, deps.fetch)
+        if (!credential.ok) return fail(credential.code, credential.error)
+        const lang = typeof input?.lang === "string" && input.lang !== "" ? input.lang : "en"
+        const helper = { lang, config: await callConfigOf(cfg), target: credential.target, credential: credential.kind }
+        if (!pump) return { ok: true, helper: { ...helper, context: { mode: "session" } } }
+        const sessionID = typeof input?.sessionID === "string" ? input.sessionID : ""
+        const mode = modeOf(cfg.call.mode, input?.mode)
+        if (sessionID === "" && mode !== "butler") return fail("no-session", "Open a session first.")
+        const bridge = createRemoteBridge({ model: resolved.target.name })
+        if (Array.isArray(input?.servers)) bridge.sync({ servers: input.servers })
+        return await begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode, { bridge, helper, ...(typeof input?.originServer === "string" && input.originServer !== "" ? { originServer: input.originServer } : {}) })
+      } finally {
+        if (pump) store.starting = false
+      }
     },
 
     /** The app reports what its helper said and takes what the server has to tell the helper (core/voice-call-remote.ts). */
     "call.remote.sync": async (input: SyncInput | undefined) => {
       const call = store.running
-      if (!call?.remote) return { commands: [], relays: [], active: false }
+      if (!call?.remote || (typeof input?.call === "string" && input.call !== call.id)) return { commands: [], relays: [], active: false }
       call.lastSeen = deps.now()
       const reply = call.remote.sync(input ?? {})
       if (call.remote.snapshot()?.phase === "ended") call.seenEnded = true
@@ -559,8 +580,11 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     "call.state": async (_input: EmptyInput) => {
       const call = store.running
       if (!call) return { active: false, snapshot: null, sessionID: "" }
-      call.lastSeen = deps.now()
-      if (call.snapshot?.phase === "ended") call.seenEnded = true
+      // A call the app makes lives by its own window's syncs: another window that looks neither keeps it alive nor takes its end away from it.
+      if (!call.remote) {
+        call.lastSeen = deps.now()
+        if (call.snapshot?.phase === "ended") call.seenEnded = true
+      }
       return { active: !call.stopped, snapshot: call.snapshot, sessionID: call.sessionID }
     },
 
@@ -569,11 +593,47 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       return { ok: reply?.ok === true }
     },
 
-    "call.stop": async (_input: EmptyInput) => {
+    /** `call`: only that one. A window that lets go of its own call must not hang up the next one, or another window's. */
+    "call.stop": async (input: { call?: string } | undefined) => {
       const call = store.running
+      if (typeof input?.call === "string" && input.call !== call?.id) return { ok: true }
       if (call) await hangUp(call)
       else await deps.daemon.post("stop", {}, false)
       return { ok: true }
+    },
+  }
+}
+
+/**
+ * The sessions a call of the app works in: those of this server, and `<alias>~<id>` of the app's other servers, asked through the app
+ * (core/voice-call-federation.ts). With `voice.call.crossServer` off only this server's.
+ */
+export function appSessionPort(own: SessionPort, bridge: RemoteBridge, crossServer: () => boolean): SessionPort {
+  const other = (sessionID: string): { json: ServerJson; path: string; id: string } | undefined => {
+    const at = sessionID.indexOf("~")
+    const server = at > 0 && crossServer() ? bridge.servers().find((s) => aliasOf(s.key) === sessionID.slice(0, at)) : undefined
+    const id = sessionID.slice(at + 1)
+    return server ? { json: bridge.relayJson(server.key)(""), path: `/api/session/${encodeURIComponent(id)}`, id } : undefined
+  }
+  const good = (reply: { status: number; body: unknown } | null): unknown => (reply && reply.status >= 200 && reply.status < 300 ? (reply.body ?? {}) : null)
+  return {
+    async prompt(sessionID, directory, text) {
+      const to = other(sessionID)
+      return to ? good(await to.json("POST", `${to.path}/prompt`, { text })) !== null : own.prompt(sessionID, directory, text)
+    },
+    async messages(sessionID, directory) {
+      const to = other(sessionID)
+      return to ? good(await to.json("GET", `${to.path}/message?limit=40`)) : own.messages(sessionID, directory)
+    },
+    async waiting(sessionID, directory) {
+      const to = other(sessionID)
+      if (!to) return (await own.waiting?.(sessionID, directory)) === true
+      const list = (good(await to.json("GET", `${to.path}/permission`)) as { data?: unknown } | null)?.data
+      return Array.isArray(list) && list.length > 0
+    },
+    async working(sessionID, directory) {
+      const to = other(sessionID)
+      return to ? ((await activeSessions(to.json))?.has(to.id) ?? null) : ((await own.working?.(sessionID, directory)) ?? null)
     },
   }
 }
@@ -659,7 +719,7 @@ export function callHandlers(config?: () => VoiceConfig | null | undefined, chan
       const remote = hooks.remote
       // A call the Desktop app makes: the butler also reaches the sessions of the app's other servers, and can hand the call to another butler.
       const base = remote
-        ? federate(own, remote, { make: (json) => liveButlerServer(() => undefined, json, () => ({}), () => undefined, forcedOnScreen), crossServer: () => settings()?.call.crossServer !== false })
+        ? federate(own, remote, { make: (json) => liveButlerServer(() => undefined, json, () => ({}), () => undefined, forcedOnScreen), crossServer: () => settings()?.call.crossServer !== false, helperFolder: helpersDirectory })
         : own
       const home = serverJson(helpersDirectory())
       const extra = createExtras({
@@ -705,6 +765,6 @@ export const runningCall = (): Running | undefined => sharedStore().running
 export async function learnFix(said: string, meant: string): Promise<boolean> {
   const call = runningCall()
   if (!call || call.stopped) return false
-  const reply = await callDaemonPort({ version: APEX_VERSION }).post<{ ok?: boolean }>("vocab", { fixes: [{ said, meant }] }, false)
+  const reply = await call.port.post<{ ok?: boolean }>("vocab", { fixes: [{ said, meant }] }, false)
   return reply?.ok === true
 }

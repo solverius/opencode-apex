@@ -90,6 +90,8 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   })
   /** The call in the window is made by the app (not by a daemon): hang up and mute go to the helper. */
   let desktopCall = false
+  /** A press is being worked out (the servers are asked first): a second one meanwhile does nothing. */
+  let picking = false
   let confirming: Destination | null = null
   let menuOpen = false
   let choice: Choice | undefined
@@ -142,22 +144,31 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   const currentKey = (): string | null => Servers.Current()
 
   function desktopHost(): DesktopHost {
-    let file: Promise<string | null> | undefined
     return {
       spawn: (spec) => ctx.GetService("Process").Spawn({ program: spec.program, args: spec.args, stdin: spec.stdin, keepStdin: spec.keepStdin, encoding: spec.encoding }) as unknown as ProcLike,
       rpc: (server, method, input, timeout) => Server.RpcAsync(RPC_ID, method, input, { server, timeout: timeout ?? 10 }).catch(() => undefined),
       request: (server, method, path, body, directory) => Server.RequestAsync(method, path, body, { server, ...(directory ? { directory } : {}), timeout: 15 }).catch(() => undefined),
-      helperFile: () =>
-        (file ??= (async () => {
-          const name = `call-helper-${HELPER_HASH}.mjs`
-          const written = await ctx.GetService("App").WriteDataFileAsync(name, HELPER_SOURCE).catch(() => undefined)
-          return written ? `${App.PluginDataDir().replace(/\/+$/, "")}/${name}` : null
-        })()),
+      // Looked at before every call: what runs is what this window carries, not what somebody left there. A file that cannot be made right is not run.
+      helperFile: async () => {
+        const name = `call-helper-${HELPER_HASH}.mjs`
+        const read = (): Promise<string | null> => App.ReadDataFileAsync(name).catch(() => null)
+        if ((await read()) !== HELPER_SOURCE) {
+          const written = await App.WriteDataFileAsync(name, HELPER_SOURCE).catch(() => undefined)
+          if (written?.ok !== true || (await read()) !== HELPER_SOURCE) return null
+          // The helpers of older versions.
+          for (const entry of (await App.ListDataDirAsync().catch(() => null)) ?? []) if (/^call-helper-[0-9a-f]+\.mjs$/.test(entry.name) && entry.name !== name) void App.DeleteDataFileAsync(entry.name).catch(() => false)
+        }
+        return `${App.PluginDataDir().replace(/\/+$/, "")}/${name}`
+      },
       secret: async (key) => {
         const Secrets = ctx.GetService("Secrets")
         return Secrets.Available() ? Secrets.GetAsync(key).catch(() => null) : null
       },
       servers: () => Servers.List().map((s) => ({ key: s.key, name: s.name, ready: s.state === "ready" })),
+      viewing: () => {
+        const route = App.Route()
+        return route.kind === "session" && route.sessionId ? { server: route.server ?? Servers.Current() ?? "", sessionId: route.sessionId } : null
+      },
       sameMachine: (key) => Servers.Endpoint(key)?.sameMachine === true,
       now: () => Date.now(),
       sleep: (ms) => new Promise<void>((done) => setTimeout(done, ms)),
@@ -173,6 +184,8 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
       snap = next
       callSession = typeof out.sessionID === "string" ? out.sessionID : ""
       anywhere = true
+      // Not a call of this window's helper: mute and hang up go to the server.
+      desktopCall = false
       dismissed = false
       changed.Fire()
       void poll()
@@ -271,7 +284,20 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
 
   /** The press of the button, of the menu, of the shortcut or of a handoff: who is called is decided by gui/call-target-model.ts. */
   async function startFrom(pick: Choice | undefined, handedOver = false): Promise<void> {
-    if (calling() && !handedOver) return hangUp()
+    if (calling()) return handedOver ? undefined : hangUp()
+    if (picking) return
+    picking = true
+    try {
+      await pickAndStart(pick, handedOver)
+    } finally {
+      picking = false
+    }
+  }
+
+  /** The butler reaches other servers only if the server that has it says so AND this computer's own apex does: a remote server cannot decide it alone. */
+  const crossServer = (host: string | null): boolean => statuses.get("local")?.status?.crossServer !== false && statuses.get(host ?? "")?.status?.crossServer !== false
+
+  async function pickAndStart(pick: Choice | undefined, handedOver: boolean): Promise<void> {
     if (!handedOver) choice = pick ?? choice
     else choice = pick
     menuOpen = false
@@ -287,7 +313,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
       servers: serverViews(),
       mode: modeNow(),
       ...(choice ? { choice } : {}),
-      crossServer: status?.crossServer !== false,
+      crossServer: crossServer(currentKey()),
       title: route.sessionId ? ctx.GetService("Sessions").Get(route.sessionId, route.server)?.title : undefined,
     })
     callSession = route.sessionId ?? ""
@@ -319,6 +345,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   }
 
   async function go(dest: Destination, greet: boolean): Promise<void> {
+    if (calling()) return
     confirming = null
     if (bridge.reading()) bridge.stopReading()
     starting = true
@@ -328,10 +355,16 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     notice = dest.notice ? noticeLine(App.Locale(), dest.notice, dest.notice === "no-apex" || dest.notice === "no-apex-session" ? dest.speakName : dest.hostName) : ""
     choice = undefined
     changed.Fire()
-    const result = await desktop.start({ dest, lang: App.Locale(), ...(greet ? { greeting: greetingLine(App.Locale(), dest) } : {}), crossServer: statuses.get(dest.host)?.status?.crossServer !== false })
+    const result = await desktop.start({ dest, lang: App.Locale(), ...(greet ? { greeting: greetingLine(App.Locale(), dest) } : {}), crossServer: crossServer(dest.host) })
     starting = false
     if (!result.ok) {
       desktopCall = false
+      // The person hung up before it began: nothing went wrong.
+      if (result.code === "cancelled") {
+        snap = null
+        changed.Fire()
+        return
+      }
       message = errorLine(result.code, result.error, say)
       changed.Fire()
       return
@@ -406,7 +439,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
                   ui.text(confirmLine(App.Locale(), confirming), { size: 12, color: "text-base", wrap: true }),
                   ui.row({ gap: 6, justify: "end" }, [
                     ui.button({ key: "apex-call-confirm-no", text: say("confirmNo"), variant: "ghost", onPress: () => { confirming = null; changed.Fire() } }),
-                    ui.button({ key: "apex-call-confirm-yes", text: say("confirmYes"), onPress: () => void go(confirming!, true) }),
+                    ui.button({ key: "apex-call-confirm-yes", text: say("confirmYes"), onPress: () => { if (confirming) void go(confirming, statuses.get(confirming.host)?.status?.greeting !== false) } }),
                   ]),
                 ]
               : [
@@ -512,7 +545,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   })
   Server.OnEvent("rpc.apex-ui.call.session-done", { server: "*" }).Connect((event) => {
     const data = payloadOf(event.data)
-    const title = typeof data.title === "string" ? data.title : ""
+    const title = typeof data.title === "string" ? data.title.replace(/\s+/g, " ").trim() : ""
     Toast.Info(say("sessionDone"), title.slice(0, 120))
   })
 }

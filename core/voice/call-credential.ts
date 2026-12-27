@@ -1,7 +1,7 @@
 /**
  * What the Desktop app gets of the voice server's key (2.4.42). The app makes the call on the person's computer, so it needs the address
  * and a credential. By default it gets a **temporary** one: OpenAI Realtime servers (and the compatible ones) mint a short-lived client
- * secret with `POST <base>/realtime/client_secrets`, which is all the socket needs and is worthless a minute later. The real key stays on the
+ * secret with `POST <base>/realtime/client_secrets`, which is all the socket needs and expires by itself soon after. The real key stays on the
  * server. When the server cannot mint one, the real key goes only if the app runs on the same machine (the key is already in that
  * person's files) or the person allowed it (`voice.call.desktop.credential: "any"`); otherwise the call is refused with a clear code.
  *

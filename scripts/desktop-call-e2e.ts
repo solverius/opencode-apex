@@ -17,6 +17,8 @@
  *      messages, permissions list), and the answer is spoken. B's permission endpoints are never called.
  *   4. The shortcut: the window notes its route, `apex-call`'s method asks the app through the real event stream, the app answers, and the
  *      press is the app's (no call by the daemon). With nobody answering, the old path starts a call in the daemon (fake audio).
+ *   5. A call to A's butler: a session of B is listed and gets work through the app and its answer is spoken; an automation waits for the yes and
+ *      is then really there; the agent the person names is changed. The other server is never named by its address.
  * It kills only what it started.
  */
 
@@ -79,8 +81,25 @@ function startMockModel(port: number) {
     async fetch(request) {
       if (!new URL(request.url).pathname.endsWith("/chat/completions")) return new Response("{}", { status: 404 })
       const enc = new TextEncoder()
+      // The butler of the call (section 5) is this model too: it answers with the actions its prompt asks for.
+      const asked = ((await request.json()) as { messages?: Array<{ role: string; content: unknown }> }).messages ?? []
+      const texts = asked.map((m) => (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p: any) => p?.text ?? "").join(" ") : ""))
+      const last = texts.at(-1) ?? ""
+      const far = /x[0-9a-z]{4}~ses_[A-Za-z0-9]+/.exec(texts.join("\n"))?.[0]
+      const butler = !texts.some((t) => t.includes("Technical note from apex"))
+        ? undefined
+        : /\[person\].*en el otro servidor/.test(last)
+          ? { say: "Voy.", do: [{ type: "send", session: far ?? "none", text: "mira la carpeta del otro servidor" }] }
+          : /\[person\].*programa/.test(last)
+            ? { say: "Lo programo.", do: [{ type: "automation_create", name: "resumen", when: { every: "1 day" }, prompt: "resume lo que hay" }] }
+            : /\[held\]/.test(last)
+              ? { say: "Mandaría un resumen cada día. ¿Lo hago?" }
+              : /\[person\].*agente/.test(last)
+                ? { say: "", do: [{ type: "agent", agent: "plan" }] }
+                : { say: "" }
+      const answer = butler ? JSON.stringify(butler) : "Hay tres archivos en la carpeta."
       const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
-      const parts = [chunk({ role: "assistant", content: "Hay tres archivos en la carpeta." }), chunk({}, "stop"), "data: [DONE]\n\n"]
+      const parts = [chunk({ role: "assistant", content: answer }), chunk({}, "stop"), "data: [DONE]\n\n"]
       return new Response(new ReadableStream({ start: (c) => (parts.forEach((p) => c.enqueue(enc.encode(p))), c.close()) }), { headers: { "content-type": "text/event-stream" } })
     },
   })
@@ -211,7 +230,7 @@ async function main() {
   const model = startMockModel(modelPort)
   const voice = startVoice(voicePort)
   const voiceModel = { name: "Fake voice", package: "@opencode/ai/providers/openai-compatible", models: { rt: { name: "rt", realtime: { protocol: "openai-realtime" }, settings: { baseURL: `http://127.0.0.1:${voicePort}/v1`, apiKey: "REAL-VOICE-KEY" } } } }
-  const apexOptions = { modules: { ui: true }, workbench: { enabled: true }, voice: { enabled: true, call: { enabled: true, model: "fakevoice/rt", mode: "session", silenceSeconds: 0, workMinutes: 0 } } }
+  const apexOptions = { modules: { ui: true }, workbench: { enabled: true }, voice: { enabled: true, call: { enabled: true, model: "fakevoice/rt", mode: "session", butler: { model: "mock/m" }, silenceSeconds: 0, workMinutes: 0 } } }
   const A = makeInstance(join(root, "a"), await freePort(), modelPort, fakeBin, apexOptions, voiceModel)
   const B = makeInstance(join(root, "b"), await freePort(), modelPort, fakeBin, null)
   const dirA = join(root, "project-a")
@@ -389,6 +408,56 @@ async function main() {
     check("y la siguiente pulsación (otra vez sin respuesta de la app) la cuelga", hout?.ok === true && (hout.action === "stopped" || hout.action === "started"), hout)
     await api(A, "POST", "/api/rpc/apex-ui/call.stop", dirA, { input: {} })
     sse.abort()
+
+    console.log("5. el mayordomo de A, con una sesión de B y sus propias acciones")
+    received.length = 0
+    requestsToB.length = 0
+    const farSession = await newSession(B, dirB)
+    const destC = chooseTarget({ route: { kind: "session", server: "local", sessionId: sesA, directory: dirA }, current: "local", servers: [servers[0]!, { ...servers[1]! }], mode: "butler", crossServer: true }) as Destination
+    const callC = createDesktopCall(host, { changed() {}, handoff() {} })
+    const startedC = await callC.start({ dest: destC, lang: "es", crossServer: true })
+    check("la llamada con el mayordomo arranca", startedC.ok, startedC)
+    let turn = 0
+    const voiceEvent = (e: unknown) => voiceSocket!.send(JSON.stringify(e))
+    const person = (words: string) => {
+      const n = ++turn
+      voiceEvent({ type: "input_audio_buffer.speech_started" })
+      voiceEvent({ type: "input_audio_buffer.speech_stopped" })
+      voiceEvent({ type: "input_audio_buffer.committed", item_id: `p${n}` })
+      voiceEvent({ type: "conversation.item.input_audio_transcription.completed", item_id: `p${n}`, transcript: words })
+      voiceEvent({ type: "response.created" })
+      voiceEvent({ type: "response.output_item.done", item: { type: "function_call", name: "delegate", call_id: `b${n}`, arguments: '{"request":""}' } })
+      voiceEvent({ type: "response.done", response: { status: "completed" } })
+    }
+    /** The voice says whatever it is asked to, so the queue goes on and a question counts as heard. */
+    let spoken = 0
+    const speaker = setInterval(() => {
+      const lines = received.filter((m) => m.type === "response.create")
+      if (spoken >= lines.length) return
+      const text = String((lines[spoken++] as { response?: { instructions?: string } }).response?.instructions ?? "x")
+      voiceEvent({ type: "response.created" })
+      voiceEvent({ type: "response.output_audio_transcript.delta", item_id: `v${spoken}`, delta: text })
+      voiceEvent({ type: "response.output_audio.delta", item_id: `v${spoken}`, content_index: 0, delta: Buffer.alloc(24000).toString("base64") })
+      voiceEvent({ type: "response.done", response: { status: "completed" } })
+    }, 50)
+    await sleep(1500)
+    person("mira la carpeta en el otro servidor")
+    check("el trabajo llega a la sesión REAL de B por la app", await until(async () => JSON.stringify((await api(B, "GET", `/api/session/${farSession}/message`, dirB)).body).includes("mira la carpeta del otro servidor"), 30_000, 200), requestsToB.slice(-8))
+    check("y su respuesta se dice, con el nombre del servidor", await until(() => received.some((m) => /\(bare\).*Hay tres archivos en la carpeta\./.test(JSON.stringify(m))), 30_000, 100), received.filter((m) => m.type === "response.create").slice(-3))
+    check("a B no se le pidió responder permisos ni crear nada", requestsToB.every((r) => /^(GET |POST \/api\/session\/[^/]+\/prompt$)/.test(r)), requestsToB)
+    const automations = async () => ((await api(A, "GET", "/api/experimental/automation", null)).body?.data ?? []) as Array<{ name: string; action?: { type?: string } }>
+    await sleep(1000)
+    person("programa un resumen diario")
+    check("la automatización espera el sí", (await until(() => voiceSaid("¿Lo hago?"), 20_000)) && (await automations()).length === 0, await automations())
+    await sleep(2500)
+    person("sí, hazlo")
+    check("con el sí claro queda hecha, y solo manda un mensaje", await until(async () => (await automations()).some((a) => a.name === "resumen" && a.action?.type === "prompt"), 20_000, 200), await automations())
+    await sleep(1500)
+    person("cambia el agente a plan")
+    check("el agente que la persona nombra se cambia de verdad", await until(async () => (await api(A, "GET", `/api/session/${sesA}`, dirA)).body?.data?.agent === "plan", 20_000, 200), (await api(A, "GET", `/api/session/${sesA}`, dirA)).body?.data?.agent)
+    clearInterval(speaker)
+    callC.stop()
+    check("y cuelga", await until(() => !callC.active(), 10_000))
     daemonPidFiles = [join(A.root, "state", "opencode-apex", "daemon.json")]
   } finally {
     await A.stop()
