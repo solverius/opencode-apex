@@ -158,10 +158,13 @@ try {
   console.log("\n## Case 6: a cycle while a move is running")
   process.env.XDG_STATE_HOME = A.xdg
   mkdirSync(join(A.xdg, "opencode", "apex"), { recursive: true })
-  writeFileSync(H.journalFile(), `${JSON.stringify({ id: "x", from: A.apex, to: A.opencode, at: Date.now(), pid: process.pid, created: {} })}\n`)
+  writeFileSync(H.journalFile(), `${JSON.stringify({ id: "x", from: A.apex, to: A.opencode, at: Date.now(), pid: process.pid })}\n`)
+  // A real move holds the sync lease all along (without it, the journal is a leftover of a dead one).
+  writeFileSync(join(stateDir(A), "sync.lease"), JSON.stringify({ pid: process.pid, ts: Date.now(), token: "move" }))
   const during = await cycle(A)
   check("skipped, says why, no failure counted", during.status === "skipped" && during.detail.includes("memory move is running") && C.readSyncState(stateDir(A)).failures === 0, JSON.stringify(during))
   rmSync(H.journalFile(), { force: true })
+  rmSync(join(stateDir(A), "sync.lease"), { force: true })
   check("after it ends the cycle runs", (await cycle(A)).status === "ok")
 } finally {
   rmSync(root, { recursive: true, force: true })

@@ -38,7 +38,7 @@ import {
 import { withFileLock } from "./registry.js"
 import { stateDirectory } from "./server-endpoint.js"
 import { backupPage, mtimeMs, withWikiLock, writeAtomic } from "./wiki.js"
-import { liveDir, movingNow, readPointer } from "./memory-home.js"
+import { liveDir, liveStore, movingNow, type MemoryStoreName } from "./memory-home.js"
 
 /** `<state>/apex/memory-sync`: lease, state.json and the bare clone live here. */
 export function memorySyncDirectory(base: string = stateDirectory()): string {
@@ -68,6 +68,8 @@ export interface SyncPaths {
    * Markdown). Absent: docs paths in the repo are ignored. `scripts/` is never synced.
    */
   readonly docsDir?: string
+  /** The store this process started with, when there was no move: `docsDir` counts only while memory is in OpenCode's folder. Default `opencode`. */
+  readonly store?: MemoryStoreName
 }
 
 export interface SyncState {
@@ -213,7 +215,7 @@ export function acquireLease(stateDir: string, now: number, pid: number = proces
   }
 }
 
-function refreshLease(stateDir: string, now: number, pid: number, token: string): void {
+export function refreshLease(stateDir: string, now: number, pid: number, token: string): void {
   try {
     if (readLease(leaseFile(stateDir))?.token !== token) return
     writeAtomic(leaseFile(stateDir), JSON.stringify({ pid, ts: now, token }))
@@ -222,7 +224,10 @@ function refreshLease(stateDir: string, now: number, pid: number, token: string)
   }
 }
 
-function releaseLease(stateDir: string, token: string): void {
+/** Is the lease still the one this process took? */
+export const holdsLease = (stateDir: string, token: string): boolean => readLease(leaseFile(stateDir))?.token === token
+
+export function releaseLease(stateDir: string, token: string): void {
   if (readLease(leaseFile(stateDir))?.token !== token) return
   rmSync(leaseFile(stateDir), { force: true })
 }
@@ -501,12 +506,15 @@ interface Plan {
   readonly blocked?: { readonly kind: "guard" | "disabled"; readonly reason: string }
 }
 
+/** Do the OpenCode `docs/` go along now? Only while the memory is in OpenCode's folder; a move can change it while the process runs. */
+export const syncsDocs = (paths: SyncPaths): boolean => paths.docsDir !== undefined && liveStore(paths.store ?? "opencode") === "opencode"
+
 /** One sync cycle. Never throws: every failure is a `failed` result and a state update. */
 export async function runCycle(config: SyncConfig, givenPaths: SyncPaths, deps: CycleDeps, options: CycleOptions): Promise<CycleResult> {
   // A process that still holds the folder memory moved away from syncs the folder it is in now (core/memory-home.ts).
   // After a move back to apex's own store the OpenCode docs/ folder is no longer synced, even by a process that started before it.
   const { docsDir: _docs, ...rest } = givenPaths
-  const keepDocs = givenPaths.docsDir !== undefined && readPointer()?.store !== "apex"
+  const keepDocs = syncsDocs(givenPaths)
   const paths: SyncPaths = { ...rest, wikiDir: liveDir(givenPaths.wikiDir), ...(keepDocs ? { docsDir: givenPaths.docsDir } : {}) }
   const now = deps.now ?? Date.now
   const pid = deps.pid ?? process.pid

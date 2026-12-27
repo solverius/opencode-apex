@@ -129,11 +129,19 @@ export function liveDir(dir: string, base: string = stateDirectory()): string {
   return pair && pair.kind === "wiki" ? forwardPath(dir, base) : dir
 }
 
-/** A move running right now (its journal names a live process): who and which way, else undefined. */
+/** The sync lease (core/memory-sync-cycle.ts), which a move holds from start to end and keeps fresh. */
+const LEASE_STALE_MS = 10 * 60_000
+
+/**
+ * A move running right now: who and which way, else undefined. Its journal names a live process AND that process holds a fresh sync
+ * lease. The process number alone is not enough: after a cut the system can give it to another program.
+ */
 export function movingNow(base: string = stateDirectory()): string | undefined {
   try {
     const journal = JSON.parse(readFileSync(journalFile(base), "utf8")) as { pid?: number; ended?: boolean; from?: StoreSide; to?: StoreSide }
     if (typeof journal.pid !== "number" || journal.ended === true) return undefined
+    const lease = JSON.parse(readFileSync(join(base, "apex", "memory-sync", "sync.lease"), "utf8")) as { pid?: number; ts?: number }
+    if (lease.pid !== journal.pid || typeof lease.ts !== "number" || Date.now() - lease.ts >= LEASE_STALE_MS) return undefined
     try {
       process.kill(journal.pid, 0)
     } catch (error) {
@@ -143,6 +151,20 @@ export function movingNow(base: string = stateDirectory()): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** The store memory is in now: where the last move left it, else the one this process started with. Read it at every use. */
+export const liveStore = (configured: MemoryStoreName, base: string = stateDirectory()): MemoryStoreName => readPointer(base)?.store ?? configured
+
+/**
+ * Where learned skills are now: the folder of the last move, else what this process was configured with (`opencodeDir` when it started
+ * with `memory.store: "opencode"`). Read it at every use: a move can happen while the process runs.
+ */
+export function liveSkills(apexDir: string, opencodeDir?: string, base: string = stateDirectory()): { store: MemoryStoreName; dir: string } {
+  const pointer = readPointer(base)
+  const configured = opencodeDir ?? apexDir
+  if (pointer && [pointer.active, pointer.retired].some((side) => side && norm(side.skillsDir) === norm(configured))) return { store: pointer.store, dir: pointer.active.skillsDir }
+  return { store: opencodeDir === undefined ? "apex" : "opencode", dir: configured }
 }
 
 // ---------------------------------------------------------------------------

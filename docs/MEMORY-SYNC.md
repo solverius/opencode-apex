@@ -105,8 +105,8 @@ otherwise. A move never changes the sync state: the files are copied byte for by
 | Both moved | Same. The one that moves later receives the `docs/` it never had (it counts as new, not as deleted). |
 | Both move at the same time | Each move is local and independent; they converge by the normal merge. Nothing is shared during the move. |
 | Back to apex's folder | `docs/` stops being synced from that machine: the repository keeps its copy, the local `docs/` stays where it is. Moving to OpenCode's folder again reconciles: if both changed a document the local one stays and the other is kept beside it as `<name>.conflict-<hash>.md`. |
-| A sync cycle meanwhile | The move holds the sync lease. A cycle during it is skipped with `a memory move is running`, with no backoff, and runs after. |
-| A process started before the move | Its cycle follows the memory to the folder it is in now (one warning in the log) and never reads the old folder, so the backup is not mistaken for deletions. |
+| A sync cycle meanwhile | The move holds the sync lease. A cycle during it is skipped with `a memory move is running`, with no backoff, and runs after. A move that died does not stop the sync. |
+| A process started before the move | Its cycle follows the memory to the folder it is in now (one warning in the log) and never reads the old folder, so the backup is not mistaken for deletions. `docs/` start or stop being synced with the move, too. |
 | Conflict copies of a move | They live in `.conflicts/`, which is never read or pushed. |
 | A plugin older than 2.4.42 on the same machine | Not detectable: it syncs the old folder. The deletion guard limits the damage. Update all windows before moving. |
 
