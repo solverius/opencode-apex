@@ -94,15 +94,6 @@ export function formatDateTime(locale: string | undefined | null, ms: number): s
   return new Intl.DateTimeFormat(tagOf(locale), { dateStyle: "medium", timeStyle: "short" }).format(new Date(ms))
 }
 
-export function formatTime(locale: string | undefined | null, ms: number): string {
-  if (!hasIntl && host) return host.Date(ms, "time")
-  if (!hasIntl) {
-    const d = new Date(ms)
-    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-  }
-  return new Intl.DateTimeFormat(tagOf(locale), { timeStyle: "short" }).format(new Date(ms))
-}
-
 /** `42 s`, `3 min`, `1 h 05 min`: the units are the same in English and Spanish, the digits follow the language. */
 export function formatDuration(locale: string | undefined | null, ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000))

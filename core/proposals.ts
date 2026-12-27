@@ -31,8 +31,6 @@ export const PROPOSAL_STATUSES = ["pending", "applied", "rejected", "reverted"] 
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number]
 
 export const DAY_MS = 24 * 60 * 60 * 1000
-export const DEFAULT_WATCH_DAYS = 7
-export const DEFAULT_UNATTENDED_CAP = 3
 
 export interface WatchWindow {
   /** Epoch ms after which the change is kept without further checks. */

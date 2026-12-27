@@ -315,11 +315,6 @@ export const hintLines = (hints: readonly Hint[]): string[] => hints.slice(0, 4)
 // The live list
 // ---------------------------------------------------------------------------
 
-export interface Vocabulary {
-  /** The terms now, most useful first. */
-  readonly terms: readonly string[]
-}
-
 /**
  * The list after the call brought something: the terms the person just said (or that matched) move to the front, new ones from a session
  * are added, and the tail is cut. The same list back when nothing changed.

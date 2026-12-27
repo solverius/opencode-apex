@@ -407,12 +407,6 @@ export function messagesOf(body: unknown): MessageLike[] {
   return list
 }
 
-export interface DelegationProgress {
-  /** The session answered and nothing is running any more. */
-  readonly done: boolean
-  readonly text: string
-}
-
 /**
  * Where the session is with a request: the last assistant text after our prompt, and whether it has settled: no tool
  * running, and either an `idle` entry came after the prompt or the text did not change for `stable` reads in a row

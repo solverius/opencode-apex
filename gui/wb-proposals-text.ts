@@ -144,4 +144,3 @@ export const ES: Record<keyof typeof EN, string> = {
 }
 
 export const say = makeSay(EN, ES)
-export type ProposalsKey = keyof typeof EN
