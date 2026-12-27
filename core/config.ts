@@ -1114,6 +1114,21 @@ const callObjectSchema = z.object({
   // The permissions a guard rule forces to ask are answered by voice like any other (2.4.42), with a yes the code understands. On: they stay
   // for the screen only, as before. Global config only.
   forcedOnScreen: z.boolean().default(false),
+  // The call is made by the Desktop app, on the person's computer (2.4.42): microphone, speakers and the socket to the voice server live in a helper the
+  // app starts. `enabled: false`: the apex daemon of the server makes it, as before. `credential`: what the voice server's key may be given to the app:
+  // "temporary" (a short-lived one the voice server mints; a server that cannot refuses the call unless the app runs on the same machine) or "any".
+  desktop: z
+    .object({
+      enabled: z.boolean().default(true),
+      credential: z.enum(["temporary", "any"]).default("temporary"),
+    })
+    .default(() => ({ enabled: true, credential: "temporary" as const })),
+  // Ask "Call this session?" before a call starts. Off by default.
+  confirm: z.boolean().default(false),
+  // Say a short greeting a moment after the call connects, naming who answers ("Aló, mayordomo de X, dime"). Skipped when the person speaks first.
+  greeting: z.boolean().default(true),
+  // The butler may reach the sessions of the other servers of the open app, naming the server; their own permissions apply there. Global config only.
+  crossServer: z.boolean().default(true),
   // Free parameters of the voice server's session (speed, reasoning, noise_reduction, max_output_tokens...), merged into session.update as
   // they are. What apex needs (type, the tools it manages, the audio formats) cannot be overridden. Global config only.
   session: z.record(z.string(), z.unknown()).default({}),
@@ -1712,6 +1727,9 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "voice.call.session",
   "voice.call.forcedOnScreen",
   "voice.call.recentChat",
+  // Where the voice server's key may go (to the app) and whether the butler reaches other servers' sessions.
+  "voice.call.desktop.credential",
+  "voice.call.crossServer",
   // What the voice model is told, may call and is asked to transcribe decides what the call can do and what is sent: global only.
   "voice.call.prompt",
   "voice.call.tools",
