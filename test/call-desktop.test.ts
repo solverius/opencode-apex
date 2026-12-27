@@ -30,7 +30,7 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
     console.log(`  ✗ ${name}`, detail ?? "")
   }
 }
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 async function until(cond: () => boolean, ms = 8000): Promise<boolean> {
   const end = Date.now() + ms
   while (Date.now() < end) {
