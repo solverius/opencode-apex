@@ -745,7 +745,9 @@ export async function moveMemory(options: MoveOptions): Promise<MoveReport> {
     const plan = transfer({ ...context, write: false })
     const blockers = [...plan.problems, ...plan.rows.filter((row) => row.outcome === "failed").map((row) => `${row.rel}: ${row.detail ?? "failed"}`)]
     if (blockers.length > 0) {
-      markEnded(base)
+      // Nothing written by any attempt: there is no interrupted move to talk about.
+      if (journal.touched.size === 0) clearJournal()
+      else markEnded(base)
       return fail(blockers, summary(plan))
     }
 

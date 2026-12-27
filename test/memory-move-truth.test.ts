@@ -232,7 +232,7 @@ try {
     link(w)
     const dry = await go(w, { dryRun: true })
     const out = await go(w)
-    check(`${name}: not switched, nothing written, the link is named (also in the dry run)`, !out.ok && !dry.ok && H.readPointer() === undefined && !existsSync(w.opencode.wikiDir) && out.problems.some((p: string) => p.includes("symbolic link")), JSON.stringify(out.problems))
+    check(`${name}: not switched, nothing written, the link is named (also in the dry run)`, !out.ok && !dry.ok && H.readPointer() === undefined && !existsSync(w.opencode.wikiDir) && !existsSync(H.journalFile()) && out.problems.some((p: string) => p.includes("symbolic link")), JSON.stringify(out.problems))
   }
 
   console.log("\n## M10: one active copy of each learned skill")
