@@ -9,7 +9,7 @@
  * core/settings-reference.ts; test/wb-settings-tui.test.ts checks that both agree.
  */
 
-import { COMMON, CHAT_MODEL_KEYS, GROUPS, JSON_KEYS, LONG_TEXT_KEYS, MODULE_DEFAULT_ON, RETIRED, UNION_CHOICES, VOICE_MODEL_KEYS, isRetired, placeOf, unitOf, type GroupId } from "./settings-layout"
+import { COMMON, CHAT_MODEL_KEYS, GROUPS, JSON_KEYS, LONG_TEXT_KEYS, MODULE_DEFAULT_ON, OLD_KEYS, RETIRED, UNION_CHOICES, VOICE_MODEL_KEYS, isRetired, placeOf, unitOf, type GroupId } from "./settings-layout"
 import { groupBlurb, groupTitle, helpOf, localeOf, titleOf, word, type Locale, type Word } from "./settings-text"
 
 /** `personal`: your own file for this project (2.4.15): sensitive keys can be written there. */
@@ -58,7 +58,7 @@ export interface SettingRow {
   readonly queryStripped?: boolean
 }
 
-export { GROUPS, COMMON, RETIRED, MODULE_DEFAULT_ON, CHAT_MODEL_KEYS, VOICE_MODEL_KEYS, LONG_TEXT_KEYS, JSON_KEYS, UNION_CHOICES, isRetired, placeOf, unitOf, type GroupId }
+export { GROUPS, COMMON, OLD_KEYS, RETIRED, MODULE_DEFAULT_ON, CHAT_MODEL_KEYS, VOICE_MODEL_KEYS, LONG_TEXT_KEYS, JSON_KEYS, UNION_CHOICES, isRetired, placeOf, unitOf, type GroupId }
 export { groupBlurb, groupTitle, helpOf, localeOf, titleOf, word, type Locale, type Word }
 
 /** The page section a setting belongs to (settings-layout.ts). A key no rule names lands in "advanced": a test asserts none does. */
@@ -105,7 +105,7 @@ export interface GroupView {
   readonly blurb: string
   /** Keys shown first. */
   readonly common: SettingRow[]
-  /** The keys behind "Advanced": the rest, retired ones last. */
+  /** The keys behind "Advanced": the rest, then old names, then retired ones. */
   readonly advanced: SettingRow[]
   /** Keys of the group before the filter, and how many of them differ from the default. */
   readonly total: number
@@ -154,7 +154,7 @@ export function groupViews(rows: readonly SettingRow[], options: { query?: strin
         title: groupTitle(group.id, locale),
         blurb: groupBlurb(group.id, locale),
         common,
-        advanced: [...rest.filter((row) => !isRetired(row.path)), ...rest.filter((row) => isRetired(row.path))],
+        advanced: [...rest.filter((row) => !isRetired(row.path) && !(row.path in OLD_KEYS)), ...rest.filter((row) => row.path in OLD_KEYS), ...rest.filter((row) => isRetired(row.path))],
         total: bucket.total,
         changed: bucket.changed,
       },
@@ -605,9 +605,15 @@ export function shownValue(row: Pick<SettingRow, "value" | "default" | "secret">
   return row.secret ? secretSummary(row.value, locale) : draftOf(row)
 }
 
+/** `old name: use <key>` for a key that repeats another one, else undefined. */
+export function oldNote(path: string, locale: Locale): string | undefined {
+  const key = OLD_KEYS[path]
+  return key ? word(locale, "oldKey", { key }) : undefined
+}
+
 /** One line for a key in the TUI list: title, key, shown value, where it is set, and the read-only and restart marks. */
 export function rowLine(row: SettingRow, locale: Locale = "en"): string {
-  const marks = [badgeText(row.origin, locale), row.readOnly ? word(locale, "readOnly") : "", row.requiresRestart ? word(locale, "restart") : "", isRetired(row.path) ? word(locale, "retired") : ""]
+  const marks = [badgeText(row.origin, locale), row.readOnly ? word(locale, "readOnly") : "", row.requiresRestart ? word(locale, "restart") : "", isRetired(row.path) ? word(locale, "retired") : (oldNote(row.path, locale) ?? "")]
   return [titleOf(row.path, locale), `${row.path} = ${shownValue(row, locale) || `(${word(locale, "empty")})`}`, ...marks.filter((mark) => mark !== "")].join("  ·  ")
 }
 
@@ -909,7 +915,7 @@ export function overviewOf(
   const warnings: OverviewWarning[] = []
   const ignored = explain?.ignored ?? []
   if (ignored.length > 0) warnings.push({ id: "ignored", text: [word(locale, "ignored", { n: ignored.length }), ...ignored.slice(0, 3).map((item) => `${item.path ?? item.layer}: ${item.reason}`)].join(" · ") })
-  const retired = rows.filter((row) => (RETIRED.has(row.path) || isRetired(row.path)) && row.origin !== undefined && row.origin !== "default" && isChanged(row)).map((row) => row.path)
+  const retired = rows.filter((row) => isRetired(row.path) && row.origin !== undefined && row.origin !== "default" && isChanged(row)).map((row) => row.path)
   if (retired.length > 0) warnings.push({ id: "retired", text: word(locale, "retiredSet", { keys: retired.join(", ") }) })
   const trust = explain?.project?.trust
   if (trust?.mode === "ask" && trust.state === "pending") warnings.push({ id: "trust", text: word(locale, "trustPending") })

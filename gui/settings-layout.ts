@@ -55,7 +55,6 @@ const PLACE: readonly (readonly [string, GroupId])[] = [
   ["advisor.promptTemplate", "agents"],
   ["advisor.promptTemplateFile", "agents"],
   ["advisor.location", "agents"],
-  ["tour.model", "agents"],
   ["agents", "agents"],
   ["swarm.compactionAgent", "compaction"],
   ["swarm.autoAllow", "permissions"],
@@ -70,7 +69,6 @@ const PLACE: readonly (readonly [string, GroupId])[] = [
   ["advisor.", "advisor"],
   ["redact.", "secrets"],
   ["cred.", "secrets"],
-  ["extras.credentialUse.", "secrets"],
   ["memory.", "memory"],
   ["memorySync.", "memory"],
   ["idleCompact.", "compaction"],
@@ -122,11 +120,18 @@ export const COMMON: ReadonlySet<string> = new Set([
 /** Retired or deprecated keys: still accepted so old files validate, but they do nothing (core/config.ts warns about them). */
 export const RETIRED: ReadonlySet<string> = new Set([
   "cred.mobile.allowTyped", "advisor.hints.manyCallsThreshold", "modules.browser", "tour.model", "tour.demos.cred",
-  "advisor.learn.nudge.hidden", "advisor.learn.recall.embeddings.dim", "plan.minSteps", "voice.call.brain.enabled", "voice.call.brain.model",
+  "advisor.learn.nudge.hidden", "advisor.learn.recall.embeddings.dim", "plan.minSteps",
 ])
 
+/** Old names that repeat another key and still work (core/config.ts OLD_CONFIG_KEYS; test/retired-keys.test.ts keeps both equal): old key → the key to use. */
+export const OLD_KEYS: Readonly<Record<string, string>> = {
+  "voice.call.brain.enabled": "voice.call.mode",
+  "voice.call.brain.model": "voice.call.butler.model",
+  "extras.credentialUse.environment": "cred.kdbx",
+}
+
 /** Keys of the deprecated browser module and of the retired credential-use server: deprecated as a whole. */
-export const isRetired = (path: string): boolean => RETIRED.has(path) || path.startsWith("browser.") || path.startsWith("extras.credentialUse.")
+export const isRetired = (path: string): boolean => RETIRED.has(path) || path.startsWith("browser.") || (path.startsWith("extras.credentialUse.") && !(path in OLD_KEYS))
 
 /** What a module does when its key is not set (index.ts: `modules.x ?? default`). */
 export const MODULE_DEFAULT_ON: ReadonlySet<string> = new Set([

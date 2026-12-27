@@ -108,7 +108,6 @@ export const RISKY_REPOSITORY_PATHS: readonly { readonly path: string; readonly 
   { path: "modules.ui", why: "opens the apex-ui RPC and forms" },
   { path: "workbench.enabled", why: "turns on recording and the proposal engine" },
   { path: "voice.enabled", why: "turns voice on" },
-  { path: "tour.model", why: "chooses the model the demos use" },
 ]
 
 export function riskyReason(path: string): string | undefined {

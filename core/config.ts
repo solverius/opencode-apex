@@ -1334,10 +1334,6 @@ export function expandEnv(obj: unknown, env: Record<string, string | undefined> 
   return obj
 }
 
-export function resolveEnvVariables(config: ApexConfig, env: Record<string, string | undefined> = process.env): ApexConfig {
-  return expandEnv(config, env) as ApexConfig
-}
-
 // ============================================================================
 // Carga y validación de configuración
 // ============================================================================
@@ -1743,6 +1739,13 @@ function warnOnce(source: string, key: string, message: string): void {
   configWarn(`[apex] config: ${message}`)
 }
 
+/** A notice about retired keys: once per process, however many projects and reloads read the same file. */
+function warnLegacyOnce(message: string): void {
+  if (quietDepth > 0 || warnedKeys.has(message)) return
+  warnedKeys.add(message)
+  configWarn(message)
+}
+
 function isSensitiveKey(path: string[]): boolean {
   return SENSITIVE_SEGMENTS.some((root) => root.length <= path.length && root.every((segment, i) => segment === path[i]))
 }
@@ -1829,11 +1832,6 @@ export function apexPluginSpecs(config: Record<string, unknown>, baseDir?: strin
     if (spec) out.push(spec)
   }
   return out
-}
-
-/** Apex options from an opencode.json (every apex entry of the file, merged). */
-function apexPluginOptions(config: Record<string, unknown>): Record<string, unknown> {
-  return apexPluginEntries(config).reduce<Record<string, unknown>>((options, entry) => deepMerge(options, entry), {})
 }
 
 function valueAt(node: unknown, path: string[]): unknown {
@@ -2226,7 +2224,7 @@ export async function loadApexConfig(input: {
   let config: ApexConfig
   if (parsed) {
     config = parsed
-    for (const message of legacyWarnings(merged)) configWarn(message)
+    for (const message of legacyWarnings(merged)) warnLegacyOnce(message)
   } else {
     // Last resort: the trusted sensitive values alone; the schema defaults if they do not validate either.
     const trustedOnly = apexConfigSchema.safeParse(trusted)
@@ -2355,6 +2353,9 @@ export const RETIRED_CONFIG_KEYS: readonly string[] = [
   "cred.mobile.allowTyped",
   "cred.llm",
   "advisor.hints.manyCallsThreshold",
+  "advisor.learn.nudge.hidden",
+  "advisor.learn.recall.embeddings.dim",
+  "plan.minSteps",
   "events.listener",
   "events.enabled",
   "events.subscriptions",
@@ -2364,6 +2365,27 @@ export const RETIRED_CONFIG_KEYS: readonly string[] = [
   "modules.browser",
   "extras.credentialUse",
 ]
+
+/** Retired keys with nothing to say but that they do nothing (2.4.42): one warning names the ones that are written. */
+const RETIRED_SILENT_KEYS = [
+  "plan.minSteps",
+  "advisor.learn.nudge.hidden",
+  "advisor.learn.recall.embeddings.dim",
+  "tour.model",
+  "tour.demos.cred",
+] as const
+/** `extras.credentialUse.environment` is not here: its CREDUSE_KDBX_* variables are still read (OLD_CONFIG_KEYS). */
+const RETIRED_CREDENTIAL_USE_KEYS = ["enabled", "package", "secretInput", "urlAccess", "approvalMinutes", "approvalUses"] as const
+
+/**
+ * Keys that repeat another one: an older name that still works, read only while the new key is not written. Nothing removes
+ * them; the settings page marks them as old and names the key to use (gui/settings-layout.ts OLD_KEYS, kept equal by a test).
+ */
+export const OLD_CONFIG_KEYS: Readonly<Record<string, string>> = {
+  "voice.call.brain.enabled": "voice.call.mode",
+  "voice.call.brain.model": "voice.call.butler.model",
+  "extras.credentialUse.environment": "cred.kdbx",
+}
 
 /** The retired voice keys a merged config still holds (`voice.tts.engine` counts unless it is `model`, which still works). */
 function retiredVoiceKeys(voice: { stt?: Record<string, unknown>; tts?: Record<string, unknown>; maxSeconds?: unknown } | undefined): string[] {
@@ -2382,6 +2404,14 @@ function retiredVoiceKeys(voice: { stt?: Record<string, unknown>; tts?: Record<s
 /** Warnings for obsolete keys in a merged config. Pure: the caller logs them. */
 function legacyWarnings(merged: Record<string, unknown>): string[] {
   const warnings: string[] = []
+  // 2.4.42: keys nothing reads. They stay accepted, so an old config loads as before.
+  const silent = [
+    ...RETIRED_SILENT_KEYS.filter((key) => valueAt(merged, key.split(".")) !== undefined),
+    ...RETIRED_CREDENTIAL_USE_KEYS.map((key) => `extras.credentialUse.${key}`).filter((key) => valueAt(merged, key.split(".")) !== undefined),
+  ]
+  if (silent.length > 0) {
+    warnings.push(`[apex] ${silent.join(", ")} ${silent.length === 1 ? "does" : "do"} nothing and can be removed: retired, still accepted so old configs load (docs/CONFIG.md, "Retired and old keys")`)
+  }
   // Obsolete key: the toggle is `modules.<name>`.
   const legacy = merged.events as Record<string, unknown> | undefined
   if (legacy?.enabled !== undefined) {
@@ -2440,66 +2470,4 @@ export async function loadConfig(path: string): Promise<ApexConfig> {
     throw new Error(`Invalid configuration in ${path}: ${issues}`)
   }
   return result.data
-}
-
-// ============================================================================
-// Gestor de configuración con patrón last-good
-// ============================================================================
-
-class ApexConfigManager {
-  private currentConfig: ApexConfig | null = null
-  private lastGoodConfig: ApexConfig | null = null
-
-  get config(): ApexConfig | null {
-    return this.currentConfig
-  }
-
-  get lastGood(): ApexConfig | null {
-    return this.lastGoodConfig
-  }
-
-  async load(path: string): Promise<ApexConfig> {
-    const config = await loadConfig(path)
-    this.currentConfig = config
-    this.lastGoodConfig = config
-    return config
-  }
-
-  apply(config: ApexConfig): void {
-    this.currentConfig = config
-    this.lastGoodConfig = config
-    // Los flags de módulos se aplican en el plugin principal (index.ts)
-    // Aquí solo actualizamos el estado interno
-  }
-
-  dispose(): void {
-    this.currentConfig = null
-    this.lastGoodConfig = null
-  }
-
-}
-
-// Singleton exportado
-export const configManager = new ApexConfigManager()
-
-// ============================================================================
-// Helpers de conveniencia
-// ============================================================================
-
-export function getConfig(): ApexConfig | null {
-  return configManager.config
-}
-
-export function getLastGoodConfig(): ApexConfig | null {
-  return configManager.lastGood
-}
-
-export async function loadAndApplyConfig(path: string): Promise<ApexConfig> {
-  const config = await configManager.load(path)
-  configManager.apply(config)
-  return config
-}
-
-export function disposeConfig(): void {
-  configManager.dispose()
 }

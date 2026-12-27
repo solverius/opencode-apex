@@ -24,7 +24,6 @@ import { dirname, join, resolve } from "node:path"
 import {
   apexConfigPaths,
   apexConfigSchema,
-  configFingerprint,
   deepMerge,
   isSensitiveConfigPath,
   loadApexConfig,

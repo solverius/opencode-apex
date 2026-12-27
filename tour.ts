@@ -25,7 +25,6 @@ import {
   claimNotice,
   isNoticeSession,
   noticeKind,
-  noticeText,
   readTourState,
   tourStateFile,
   tourStep,
@@ -77,7 +76,7 @@ export function register(
   return Effect.gen(function* () {
     const stateFile = deps.stateFile ?? tourStateFile()
     const demoDir = deps.demoDir ?? tourDemoDir()
-    const demos = { webhook: config.demos?.webhook ?? "ask", cred: config.demos?.cred ?? "ask" }
+    const demos = { webhook: config.demos?.webhook ?? "ask" }
     const excluded = ["apex-advisor", "apex-runner"]
 
     // --- Herramientas -------------------------------------------------------
@@ -113,7 +112,7 @@ export function register(
               ...(live ? { features: live.features, failed: live.failed, ...(live.autonomy ? { autonomy: live.autonomy } : {}) } : {}),
             })
             // La config de demos viaja aquí para que el guion sepa si puede ofrecer cada demo.
-            return { output: { ...report, demos: { webhook: demos.webhook, cred: demos.cred } } }
+            return { output: { ...report, demos: { webhook: demos.webhook } } }
           }),
       })
 

@@ -43,6 +43,7 @@ import {
   localeOf,
   moduleState,
   nonceOf,
+  oldNote,
   outcomeOf,
   overviewOf,
   readOnlyOf,
@@ -674,6 +675,8 @@ export function attachSettings(ctx: WindowCtx): void {
     meta.push(badgeText(row.origin, locale()))
     if (row.requiresRestart) meta.push(say("restart"))
     if (isRetired(row.path)) meta.push(say("retired"))
+    const old = oldNote(row.path, locale())
+    if (old) meta.push(old)
     const access = readOnlyOf(row, scope)
     if (access.readOnly) meta.push(`${say("readOnly")}${access.reason ? `: ${access.reason === "sensitive: global scope only" ? say("sensitiveGlobal") : access.reason}` : ""}`)
     return `${helpOf(row, locale())}\n${meta.join(" · ")}`

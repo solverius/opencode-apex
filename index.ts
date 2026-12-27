@@ -332,7 +332,7 @@ export default Plugin.define({
 
       // Servidores MCP en la config de OpenCode (ast-grep, cualquier otro declarado en extras.mcp).
       if (validatedConfig.modules?.extras ?? true) {
-        yield* isolate("extras", registerExtras(ctx, { extras: validatedConfig.extras, cred: moduleConfigs.cred }))
+        yield* isolate("extras", registerExtras(ctx, { extras: validatedConfig.extras }))
       } else {
         // Con extras apagado, apex sigue sin escribir si OpenCode trae un credential-use (M6).
         yield* registerCredentialUseGuard(ctx)
