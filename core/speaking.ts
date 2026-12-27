@@ -39,6 +39,8 @@ export function phrase(table: Readonly<Record<string, string>>, text: string): s
     const found = new RegExp(`^${pattern}$`).exec(text)
     if (found) return spanish.replace(/\{(\w+)\}/g, (_whole, name: string) => phrase(table, found[names.indexOf(name) + 1] ?? ""))
   }
+  // A list of things said one after another: each on its own.
+  for (const separator of [" · ", "; "]) if (text.includes(separator)) return text.split(separator).map((part) => phrase(table, part)).join(separator)
   return text
 }
 

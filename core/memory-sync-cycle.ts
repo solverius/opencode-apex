@@ -39,6 +39,11 @@ import { withFileLock } from "./registry.js"
 import { stateDirectory } from "./server-endpoint.js"
 import { backupPage, mtimeMs, withWikiLock, writeAtomic } from "./wiki.js"
 import { liveDir, liveStore, movingNow, type MemoryStoreName } from "./memory-home.js"
+import { personSay, phrase, sayN } from "./speaking.js"
+import { EN, ES, PHRASES_ES } from "./text/memory-text.js"
+
+const say = personSay(EN, ES)
+const told = (text: string): string => phrase(PHRASES_ES, text)
 
 /** `<state>/apex/memory-sync`: lease, state.json and the bare clone live here. */
 export function memorySyncDirectory(base: string = stateDirectory()): string {
@@ -886,27 +891,27 @@ function applyMerged(wikiDir: string, docsDir: string | undefined, plan: Plan, w
 // ---------------------------------------------------------------------------
 
 const ago = (at: number | undefined, now: number): string => {
-  if (at === undefined) return "never"
+  if (at === undefined) return say("never")
   const minutes = Math.max(0, Math.round((now - at) / 60_000))
-  return minutes < 1 ? "just now" : minutes < 90 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`
+  return minutes < 1 ? say("justNow") : minutes < 90 ? say("minutesAgo", { n: minutes }) : say("hoursAgo", { n: Math.round(minutes / 60) })
 }
 
 /** Text of `/memory-sync status`. */
 export function statusText(config: SyncConfig, state: SyncState, now: number, running: boolean, pushDisabled?: string): string {
   const lines = [
-    `[apex · memory sync] ${running ? "running now" : "idle"} · ${config.machine} ↔ ${config.repo} (${config.branch}:${config.dir})`,
-    `last ok: ${ago(state.lastOkAt, now)}${state.last ? ` (${state.last.pushed ? `pushed +${state.last.added} -${state.last.removed}` : "nothing to push"}, ${state.last.applied} local file(s) updated)` : ""}`,
-    `every ${config.intervalMinutes} min, and 2 min after the last wiki write`,
+    say("syncHead", { state: say(running ? "running" : "idle"), machine: config.machine, repo: config.repo, branch: config.branch, dir: config.dir }),
+    say("lastOk", { when: ago(state.lastOkAt, now), last: state.last ? (state.last.pushed ? say("lastPushed", { added: state.last.added, removed: state.last.removed, applied: state.last.applied }) : say("lastNothing", { applied: state.last.applied })) : "" }),
+    say("every", { n: config.intervalMinutes }),
   ]
   // `pushDisabled` is the live answer when the caller knows it ("" = push is available); the saved flag may be old.
   const disabled = pushDisabled === undefined ? state.pushDisabled : pushDisabled
-  if (disabled) lines.push(`push disabled: ${disabled} (this machine only pulls)`)
-  if (state.authFailed) lines.push("AUTH FAILED: fix the git credentials of this machine, then run /memory-sync now")
-  if (state.guard) lines.push(`NOT PUSHED (${ago(state.guard.at, now)}): ${state.guard.reason}`)
+  if (disabled) lines.push(say("pushDisabled", { reason: told(disabled) }))
+  if (state.authFailed) lines.push(say("authFailed"))
+  if (state.guard) lines.push(say("notPushed", { when: ago(state.guard.at, now), reason: told(state.guard.reason) }))
   if (state.failures > 0) {
-    lines.push(`${state.failures} failure(s) in a row${state.lastError ? `: ${state.lastError}` : ""}${state.backoffUntil && state.backoffUntil > now ? `; next try ${new Date(state.backoffUntil).toISOString()}` : ""}`)
+    lines.push(sayN(say, "failures", state.failures, { error: state.lastError ? `: ${told(state.lastError)}` : "", next: state.backoffUntil && state.backoffUntil > now ? say("nextTry", { when: new Date(state.backoffUntil).toISOString() }) : "" }))
   } else if (state.lastError && !state.authFailed) {
-    lines.push(`last problem: ${state.lastError}`)
+    lines.push(say("lastProblem", { error: told(state.lastError) }))
   }
   return lines.join("\n")
 }

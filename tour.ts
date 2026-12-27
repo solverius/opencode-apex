@@ -38,6 +38,7 @@ import {
   sendWebhookDemo,
   tourDemoDir,
 } from "./core/tour-demo.js"
+import { commandText } from "./core/language.js"
 
 export interface TourConfig {
   /** Aviso tras instalar o actualizar (`tour.notice`). */

@@ -10,6 +10,11 @@ import { movingNow, readPointer, type ResolvedStore, type StoreSide } from "./me
 import { moveMemory, readJournal, readMoveRecord, sideStats, undoMove, type MoveReport, type MovePoint } from "./memory-move.js"
 import { memorySyncDirectory } from "./memory-sync-cycle.js"
 import { stateDirectory } from "./server-endpoint.js"
+import { personSay, phrase } from "./speaking.js"
+import { EN, ES, PHRASES_ES } from "./text/memory-text.js"
+
+const say = personSay(EN, ES)
+const told = (text: string): string => phrase(PHRASES_ES, text)
 
 export interface StoreCommandContext {
   readonly apex: StoreSide
@@ -76,12 +81,12 @@ export async function statusText(ctx: StoreCommandContext): Promise<string> {
   const mismatch = pointer && ctx.resolved.mismatch ? ctx.resolved.mismatch : pointer && ctx.resolved.source === "config" && ctx.resolved.store !== pointer.store ? { wanted: ctx.resolved.store, actual: pointer.store } : ctx.resolved.mismatch
   if (mismatch) out.push(t.mismatch(mismatch.wanted, mismatch.actual))
   const blocker = moveBlocker(base)
-  if (blocker) out.push(t.blocked(blocker))
+  if (blocker) out.push(t.blocked(told(blocker)))
   else {
     const plan = await moveMemory({ from: active, to: side(ctx, other), dryRun: true, stateBase: base })
     const c = plan.counts
     out.push(plan.counts.items === 0 && plan.problems.length === 0 ? t.none : t.plan(other, { ...c, identical: c.identical + c.contained }))
-    if (plan.problems.length > 0) out.push(t.blocked(plan.problems.slice(0, 3).join("; ")))
+    if (plan.problems.length > 0) out.push(t.blocked(plan.problems.slice(0, 3).map(told).join("; ")))
   }
   if (store === "opencode" && (await ctx.homeMemory?.()) === "on") out.push(t.flagOn)
   out.push(t.commands)
@@ -94,14 +99,14 @@ function reportText(ctx: StoreCommandContext, report: MoveReport, target: string
   const lines: string[] = []
   if (report.dryRun) {
     lines.push(`${t.head} ${t.dryRun(report.direction, c, Math.ceil(report.bytes / 1024))}`)
-    for (const r of report.merged.slice(0, 10)) lines.push(`  merge: ${r}`)
-    for (const r of report.conflicts.slice(0, 10)) lines.push(`  conflict: ${r.rel}`)
-    for (const p of report.problems.slice(0, 5)) lines.push(`  problem: ${p}`)
+    for (const r of report.merged.slice(0, 10)) lines.push(say("moveMerge", { file: r }))
+    for (const r of report.conflicts.slice(0, 10)) lines.push(say("moveConflict", { file: r.rel }))
+    for (const p of report.problems.slice(0, 5)) lines.push(say("moveProblem", { text: told(p) }))
     return lines.join("\n")
   }
   if (!report.ok) {
     lines.push(`${t.head} ${t.failed(report.direction)}`)
-    for (const p of report.problems.slice(0, 10)) lines.push(`  - ${p}`)
+    for (const p of report.problems.slice(0, 10)) lines.push(`  - ${told(p)}`)
     lines.push(t.untouched)
     return lines.join("\n")
   }
@@ -129,7 +134,7 @@ export async function runMemoryStoreCommand(ctx: StoreCommandContext, words: str
     const current = activeStore(ctx)
     if (current === target) return `${t.head} ${t.already(target)}`
     const blocker = dryRun ? undefined : moveBlocker(base)
-    if (blocker) return `${t.head} ${t.blocked(blocker)}`
+    if (blocker) return `${t.head} ${t.blocked(told(blocker))}`
     if (!dryRun) ctx.prepare?.(side(ctx, target))
     const report = await moveMemory({
       from: side(ctx, current),
@@ -157,7 +162,7 @@ export async function runMemoryStoreCommand(ctx: StoreCommandContext, words: str
     const pointer = readPointer(base)
     if (!record || !pointer || pointer.epoch !== record.epoch) return undefined
     const blocker = moveBlocker(base)
-    if (blocker) return `${t.head} ${t.blocked(blocker)}`
+    if (blocker) return `${t.head} ${t.blocked(told(blocker))}`
     ctx.prepare?.(record.from)
     const report = await undoMove({ stateBase: base, dryRun: false, ...(ctx.hook ? { hook: ctx.hook } : {}), ...(ctx.waitMs !== undefined ? { waitMs: ctx.waitMs } : {}) })
     if (!report) return `${t.head} ${t.undoNone}`

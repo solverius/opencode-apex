@@ -18,6 +18,10 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSy
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { writeAtomic } from "./wiki.js"
+import { personSay, phrase } from "./speaking.js"
+import { EN, ES, PHRASES_ES } from "./text/memory-text.js"
+
+const say = personSay(EN, ES)
 
 export interface OpencodeStore {
   readonly filesDir: string
@@ -190,12 +194,12 @@ export function migrateStore(from: MigrationSide, to: MigrationSide, options: { 
 /** Removes the files the last migration created, when they are still as written. The source side is never touched. */
 export function undoMigration(stateDir: string): { ok: boolean; message: string } {
   const file = manifestFile(stateDir)
-  if (!existsSync(file)) return { ok: false, message: "nothing to undo: no migration recorded" }
+  if (!existsSync(file)) return { ok: false, message: say("undoNone") }
   let manifest: MigrationManifest
   try {
     manifest = JSON.parse(readFileSync(file, "utf8")) as MigrationManifest
   } catch {
-    return { ok: false, message: "the migration record is unreadable; nothing was removed" }
+    return { ok: false, message: say("undoUnreadable") }
   }
   let removed = 0
   const edited: string[] = []
@@ -209,12 +213,17 @@ export function undoMigration(stateDir: string): { ok: boolean; message: string 
     removed++
   }
   rmSync(file)
-  return { ok: true, message: `undone: ${removed} copied file(s) removed${edited.length > 0 ? `; ${edited.length} edited since the copy and left alone` : ""}. The original store was not touched.` }
+  return { ok: true, message: say("undone", { removed, edited: edited.length > 0 ? say("undoneEdited", { n: edited.length }) : "" }) }
 }
 
 export function formatMigration(report: MigrationReport, direction: string): string {
-  const head = `[apex · memory store ${direction}${report.dryRun ? " · dry run: nothing written" : ""}] ${report.copied.length} file(s) ${report.dryRun ? "would be copied" : "copied"}, ${report.identical} identical, ${report.conflicts.length} kept beside an existing different file, ${report.skipped.length} skipped. The original is never moved or deleted.`
-  return [head, ...report.copied.slice(0, 30).map((f) => `- ${f}${report.conflicts.includes(f) ? " (conflict: copied as .from-…)" : ""}`), ...(report.copied.length > 30 ? [`… and ${report.copied.length - 30} more`] : []), ...report.skipped.slice(0, 10).map((s) => `skipped: ${s}`)].join("\n")
+  const head = say(report.dryRun ? "copyHeadDry" : "copyHead", { direction, dry: report.dryRun ? say("dryRun") : "", copied: report.copied.length, identical: report.identical, conflicts: report.conflicts.length, skipped: report.skipped.length })
+  return [
+    head,
+    ...report.copied.slice(0, 30).map((f) => `- ${f}${report.conflicts.includes(f) ? say("copyConflict") : ""}`),
+    ...(report.copied.length > 30 ? [say("more", { n: report.copied.length - 30 })] : []),
+    ...report.skipped.slice(0, 10).map((s) => say("skippedLine", { text: phrase(PHRASES_ES, s) })),
+  ].join("\n")
 }
 
 /**

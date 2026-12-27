@@ -29,13 +29,17 @@ import { stateDirectory } from "./core/server-endpoint.js"
 import { serverJson } from "./core/ui-server.js"
 import { outboundRedact } from "./redact.js"
 import { TRANSCRIPTION_TIMEOUT_MS } from "./core/voice/speech.js"
+import { personSay, phrase } from "./core/speaking.js"
+import { EN, ES, PHRASES_ES } from "./core/text/hex-text.js"
+import { commandText, speaking } from "./core/language.js"
+
+const say = personSay(EN, ES)
 
 type HexTuningConfig = ApexConfig["hexTuning"]
 
 const STARTUP_DELAY_MS = 90_000
 const INTERVAL_MS = 30 * 60_000
 const CELL_KEY = Symbol.for("apex.hex-tuning.v1")
-const HELP = "usage: /apex-hex status | run | proposals | approve <n> | reject <n> | undo | stop"
 
 interface Cell {
   owner?: symbol
@@ -106,23 +110,23 @@ export function register(ctx: Plugin.Context, config: HexTuningConfig): Effect.E
             const sessionID = String(input.sessionID)
             const argument = commandArgument(input.prompt, "apex-hex").trim()
             const [verb = "status", rest = ""] = [argument.split(/\s+/)[0]?.toLowerCase() || "status", argument.split(/\s+/).slice(1).join(" ")]
-            const text = yield* Effect.promise(async () => {
+            const text = yield* Effect.promise(() => speaking(ctx, sessionID, async () => {
               try {
                 if (verb === "status") return await controller.status()
                 if (verb === "run") {
                   controller.resume()
-                  return `[apex · hex] ${await controller.run("command")}`
+                  return say("tag", { text: await controller.run("command") })
                 }
                 if (verb === "proposals") return controller.proposals()
                 if (verb === "approve") return await controller.approve(rest)
                 if (verb === "reject") return controller.reject(rest)
                 if (verb === "undo") return await controller.undo()
                 if (verb === "stop") return controller.stop()
-                return `[apex · hex] ${HELP}`
+                return say("tag", { text: say("help") })
               } catch (error) {
-                return `[apex · hex] failed: ${String((error as Error).message).slice(0, 200)}`
+                return say("tag", { text: say("failed", { error: phrase(PHRASES_ES, String((error as Error).message).slice(0, 200)) }) })
               }
-            })
+            }))
             yield* Effect.promise(() => sayHidden(ctx, sessionID, text))
           }).pipe(Effect.catchCause((cause) => Effect.sync(() => pluginLog("error", `[apex.hex] /apex-hex failed: ${String(cause).slice(0, 200)}`)))),
       })

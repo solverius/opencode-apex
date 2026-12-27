@@ -25,7 +25,7 @@ export const EN = {
   manyMembers: "«{name}» matches {list}. Write the full member name.",
   baseline: "[apex · swarm] Baseline of {member} set now. Earlier figures stop counting for this member.",
 
-  canaryUsage: "Usage: /apex-swarm canary <provider/model>… confirm=yes",
+  canaryUsage: "Usage: /apex-swarm canary <provider/model#variant…> [confirm=yes]",
   canaryCost: "[apex · canary] Costs tokens: one run per task and model, each in an isolated OpenCode instance.\nAdd confirm=yes to get the command.",
   canaryRun: "[apex · canary] The plugin does not start instances: they run outside the live server.\nFrom a terminal: {command}",
 
@@ -73,7 +73,7 @@ export const ES: Record<keyof typeof EN, string> = {
   manyMembers: "«{name}» coincide con {list}. Escribe el nombre completo.",
   baseline: "[apex · enjambre] La cuenta de {member} empieza ahora. Las cifras anteriores dejan de contar para este miembro.",
 
-  canaryUsage: "Uso: /apex-swarm canary <proveedor/modelo>… confirm=yes",
+  canaryUsage: "Uso: /apex-swarm canary <proveedor/modelo#variante…> [confirm=yes]",
   canaryCost: "[apex · prueba de modelos] Gasta tokens: una ejecución por tarea y modelo, cada una en un OpenCode aparte.\nAñade confirm=yes para obtener la orden.",
   canaryRun: "[apex · prueba de modelos] El plugin no arranca esos OpenCode: se ejecutan fuera del servidor en uso.\nDesde una terminal: {command}",
 
