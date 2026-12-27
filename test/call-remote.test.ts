@@ -30,7 +30,7 @@ const minting = (seen: Array<{ url: string; auth: string | null; body: unknown }
     seen.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) })
     return new Response(JSON.stringify({ value: "ek_TEMP", expires_at: 1 }), { status: 200 })
   }) as typeof fetch
-const refusing: typeof fetch = (async () => new Response("no", { status: 404 })) as typeof fetch
+const refusing = (async () => new Response("no", { status: 404 })) as unknown as typeof fetch
 
 console.log("credentials")
 {
