@@ -1,14 +1,19 @@
-# Encargo: ¿se puede instalar un plugin de Claude Code desde el script de preparación?
+# Encargo: corregir los hallazgos de la revisión, parte «llamadas»
 
-Prueba corta (5 minutos). No hace falta rama ni pruebas del repo. No muestres secretos ni el entorno.
+Rama: `nube/arreglos-llamadas`, desde `origin/feat/2.4.42`. El informe con cada fallo, su repro y un arreglo propuesto está en `git show origin/nube/revision:INFORME.md`.
 
-1. `which claude; claude --version; whoami; echo $HOME; ls -la ~/.claude` (solo nombres).
-2. En una terminal normal, como lo haría un script de Bash sin nadie delante (`< /dev/null`):
-   `claude plugin marketplace add anthropics/claude-plugins-official` y `claude plugin install frontend-design@claude-plugins-official`; después `claude plugin list`.
-   Si algún nombre no existe, mira `claude plugin --help` y elige otro plugin oficial sencillo. Copia los errores exactos. Si GitHub da 403, dilo y no busques otra vía.
-3. ¿Dónde quedó escrito (archivos de `~/.claude`)? ¿Quedaría para un `claude` que arranque DESPUÉS? Compruébalo sin gastar modelo si se puede (`claude plugin list` en otro proceso; `claude plugin details`).
-4. Mira si esta misma sesión lo ve ya, o si haría falta que estuviera instalado antes de arrancar.
-5. ¿Sobrevive la carpeta a que el script corra como root y Claude con otro usuario? Di qué usuario es cada uno si lo puedes saber.
-6. Escribe el script de preparación más corto que lo haría bien: que no falle si no hay red, que se pueda repetir y que tarde menos de 5 minutos.
+Tu parte: **V1 a V12**. Otros dos trabajos corrigen el resto a la vez: no toques archivos de sus partes salvo que sea imprescindible, y dilo en el informe.
 
-Respuesta final breve en español: funciona o no, con qué pruebas, y el script. Di lo que no se puede saber desde dentro de la sesión.
+- Para cada uno: primero una prueba que falle con la repro, después el arreglo, después la prueba en verde. La propuesta del informe es orientativa: si hay algo mejor, hazlo y explica por qué.
+- Comprueba que el hallazgo es real. Si no lo es, no cambies nada y demuéstralo en el informe.
+- Busca el mismo fallo en sitios parecidos.
+- Corrige también los textos y la documentación que prometían otra cosa. En CHANGELOG, solo dentro de la entrada 2.4.42.
+- Al final, todas las comprobaciones y pruebas de COMUN.md, más `npm run typecheck:host`.
+
+Reglas de este bloque:
+- Un sí solo vale si la frase entera es un sí (más cortesías), dicha después de oír ESA petición, y solo para esa. Ante la duda, volver a preguntar; nunca conceder.
+- Debe seguir siendo cómodo: «sí», «vale», «sí, procede», «dale», «sí, adelante, hazlo» y equivalentes en los siete idiomas tienen que valer. Haz una lista larga de síes y noes reales por idioma como prueba, incluidas todas las frases del informe.
+- La persona quiere que todos los permisos se puedan contestar de voz o en pantalla: no lo conviertas en solo pantalla.
+- La lectura sigue siendo breve, pero nunca calla un paso peligroso ni que hay más pasos.
+
+En INFORME.md, una tabla: hallazgo, arreglado o no, prueba que lo cubre, y lo que quede pendiente.
