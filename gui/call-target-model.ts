@@ -30,6 +30,26 @@ export interface ServerView {
   readonly apex?: boolean
 }
 
+const address = (text: string): string => text.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "").replace(/^(localhost|\[::1\])(?=:|$)/, "127.0.0.1")
+
+/**
+ * The listed server that is on screen. The app may name it in the route by its key or by its address, or not name it at all (then it is the one
+ * the window works with). `unlisted`: the route names a server the list does not have; it is never taken for another one.
+ */
+export function onScreen(input: { readonly named?: string; readonly current: string | null; readonly servers: ReadonlyArray<{ readonly key: string; readonly current?: boolean; readonly isLocal: boolean }>; readonly urlOf: (key: string) => string | undefined }): { readonly key: string; readonly unlisted?: boolean } | null {
+  const { servers } = input
+  const find = (name: string): string | undefined => {
+    if (servers.some((s) => s.key === name)) return name
+    const same = servers.filter((s) => address(input.urlOf(s.key) ?? s.key) === address(name))
+    return (same.find((s) => s.current) ?? same[0])?.key
+  }
+  if (input.named) return { key: find(input.named) ?? input.named, ...(find(input.named) === undefined ? { unlisted: true } : {}) }
+  const listed = (input.current ? find(input.current) : undefined) ?? servers.find((s) => s.current)?.key
+  if (listed !== undefined) return { key: listed }
+  if (input.current) return { key: input.current, unlisted: true }
+  return servers.length === 1 ? { key: servers[0]!.key } : null
+}
+
 /** A choice made in the menu for one call. */
 export type Choice = { readonly kind: "butler"; readonly server: string } | { readonly kind: "session" }
 
@@ -65,7 +85,7 @@ export interface Destination {
 }
 
 export type Refusal =
-  | { readonly ok: false; readonly reason: "no-server" }
+  | { readonly ok: false; readonly reason: "no-server"; readonly wanted?: string; readonly listed?: readonly string[] }
   | { readonly ok: false; readonly reason: "no-session" }
   | { readonly ok: false; readonly reason: "down"; readonly server: string }
   | { readonly ok: false; readonly reason: "no-apex" }
@@ -85,7 +105,7 @@ export function chooseTarget(input: TargetInput): Target {
   const onSession = input.route.kind === "session" && !!input.route.sessionId
   const screenServerKey = (onSession ? input.route.server : undefined) ?? input.current ?? undefined
   const screenServer = screenServerKey ? byKey.get(screenServerKey) : undefined
-  if (!screenServer && !(input.choice?.kind === "butler" && byKey.has(input.choice.server))) return { ok: false, reason: "no-server" }
+  if (!screenServer && !(input.choice?.kind === "butler" && byKey.has(input.choice.server))) return { ok: false, reason: "no-server", ...(screenServerKey ? { wanted: speakable(screenServerKey) } : {}), listed: input.servers.map((s) => speakable(s.name)) }
 
   const origin = onSession && screenServer ? { server: screenServer.key, serverName: speakable(screenServer.name), sessionId: input.route.sessionId!, directory: input.route.directory ?? "", title: input.title ?? "" } : undefined
   const alive = (s: ServerView): boolean => s.state === "ready"
@@ -175,7 +195,12 @@ export function refusalLine(locale: string, refusal: Refusal): string {
     case "no-apex":
       return es ? "Ningún servidor con apex disponible: no hay con quién hablar." : "No server with apex is available: there is nobody to talk to."
     default:
-      return es ? "No hay un servidor al que llamar." : "There is no server to call."
+    {
+      // What the window saw: without it nobody can tell why.
+      const wanted = refusal.wanted ? (es ? `la sesión dice «${refusal.wanted}»` : `the session says "${refusal.wanted}"`) : es ? "la app no dice en qué servidor estás" : "the app does not say which server you are on"
+      const listed = refusal.listed?.length ? refusal.listed.join(", ") : es ? "ninguno" : "none"
+      return es ? `No hay un servidor al que llamar: ${wanted}; servidores de la app: ${listed}.` : `There is no server to call: ${wanted}; servers of the app: ${listed}.`
+    }
   }
 }
 

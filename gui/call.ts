@@ -27,7 +27,7 @@ import type { CallBridge } from "./call-bridge"
 import { statusRetrySeconds } from "./voice-model"
 import { createDesktopCall, type DesktopCall, type DesktopHost, type ProcLike } from "./call-desktop"
 import { HELPER_HASH, HELPER_SOURCE } from "./call-helper-source"
-import { callingLine, chooseTarget, confirmLine, greetingLine, menuItems, noticeLine, refusalLine, type Choice, type Destination, type ServerView, type Target } from "./call-target-model"
+import { callingLine, onScreen, chooseTarget, confirmLine, greetingLine, menuItems, noticeLine, refusalLine, type Choice, type Destination, type ServerView, type Target } from "./call-target-model"
 
 type WindowCtx = Parameters<Parameters<typeof plugin.defineWindow>[0]>[0]
 type Obj = Record<string, unknown>
@@ -65,7 +65,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   let polling = false
   /** The mode picked in this window for the next call; unset: the setting's. */
   let chosen: "session" | "butler" | undefined
-  const modeNow = (): "session" | "butler" => chosen ?? ((statuses.get(Servers.Current() ?? "")?.status ?? status ?? statuses.get("local")?.status)?.mode === "session" ? "session" : "butler")
+  const modeNow = (): "session" | "butler" => chosen ?? ((statuses.get(currentKey() ?? "")?.status ?? status ?? statuses.get("local")?.status)?.mode === "session" ? "session" : "butler")
   /** A start that failed before there was a call, shown in the drawer. */
   let message = ""
   let dismissed = false
@@ -138,10 +138,21 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     return next
   }
   async function probeAll(force = false): Promise<void> {
-    await Promise.all(Servers.List().filter((s) => s.state === "ready").map((s) => probe(s.key, force)))
+    const at = screen()
+    await Promise.all([...Servers.List().filter((s) => s.state === "ready").map((s) => s.key), ...(at?.unlisted ? [at.key] : [])].map((key) => probe(key, force)))
   }
-  const serverViews = (): ServerView[] => Servers.List().map((s) => ({ key: s.key, name: s.name, state: s.state, isLocal: s.isLocal, ...(statuses.has(s.key) ? { apex: !!statuses.get(s.key)!.status && statuses.get(s.key)!.status!.enabled && statuses.get(s.key)!.status!.available } : {}) }))
-  const currentKey = (): string | null => Servers.Current()
+  const listedViews = (): ServerView[] => Servers.List().map((s) => ({ key: s.key, name: s.name, state: s.state, isLocal: s.isLocal, ...(statuses.has(s.key) ? { apex: !!statuses.get(s.key)!.status && statuses.get(s.key)!.status!.enabled && statuses.get(s.key)!.status!.available } : {}) }))
+  /** The listed servers, and the one on screen when the list lacks it but apex answered there. */
+  const serverViews = (): ServerView[] => {
+    const at = screen()
+    return at?.unlisted && statuses.get(at.key)?.status ? [...listedViews(), { key: at.key, name: at.key === "local" ? "local" : at.key, state: "ready", isLocal: at.key === "local" || Servers.Endpoint(at.key)?.sameMachine === true, apex: statuses.get(at.key)!.status!.enabled }] : listedViews()
+  }
+  /** The server on screen: `App.Route()` and `Servers.List()` do not always name it the same way. */
+  const screen = (): ReturnType<typeof onScreen> => {
+    const route = App.Route()
+    return onScreen({ ...(route.kind === "session" && route.server ? { named: route.server } : {}), current: Servers.Current(), servers: Servers.List(), urlOf: (key) => Servers.Endpoint(key)?.url })
+  }
+  const currentKey = (): string | null => screen()?.key ?? null
 
   function desktopHost(): DesktopHost {
     return {
@@ -167,7 +178,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
       servers: () => Servers.List().map((s) => ({ key: s.key, name: s.name, ready: s.state === "ready" })),
       viewing: () => {
         const route = App.Route()
-        return route.kind === "session" && route.sessionId ? { server: route.server ?? Servers.Current() ?? "", sessionId: route.sessionId } : null
+        return route.kind === "session" && route.sessionId ? { server: currentKey() ?? "", sessionId: route.sessionId } : null
       },
       sameMachine: (key) => Servers.Endpoint(key)?.sameMachine === true,
       now: () => Date.now(),
@@ -308,7 +319,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     await probeAll()
     const route = App.Route()
     const target: Target = chooseTarget({
-      route: { kind: route.kind, ...(route.server ? { server: route.server } : {}), ...(route.sessionId ? { sessionId: route.sessionId } : {}), ...(route.directory ? { directory: route.directory } : {}) },
+      route: { kind: route.kind, ...(currentKey() ? { server: currentKey()! } : {}), ...(route.sessionId ? { sessionId: route.sessionId } : {}), ...(route.directory ? { directory: route.directory } : {}) },
       current: currentKey(),
       servers: serverViews(),
       mode: modeNow(),

@@ -73,15 +73,15 @@ function working(helper: { written: string[]; emit: (event: Record<string, unkno
   return { Write: (text: string, close?: boolean) => (helper.written.push(text), close && (alive = false), true), Kill: () => void (alive = false), Running: () => alive, Output: { Connect: (f: typeof out) => void (out = f) }, Exited: { Connect() {} } }
 }
 
-interface FakeServer { key: string; name: string; state: string; isLocal: boolean; apex: boolean }
-function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; greeting?: boolean; remote?: Record<string, unknown>; state?: () => Record<string, unknown>; files?: Map<string, string>; helper?: { written: string[]; emit: (event: Record<string, unknown>) => void }; writeOk?: boolean; crossServer?: Record<string, boolean>; locale?: string; current?: string } = {}) {
+interface FakeServer { key: string; name: string; state: string; isLocal: boolean; apex: boolean; url?: string; current?: boolean }
+function world(over: { hidden?: string[]; noCurrent?: boolean; servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; greeting?: boolean; remote?: Record<string, unknown>; state?: () => Record<string, unknown>; files?: Map<string, string>; helper?: { written: string[]; emit: (event: Record<string, unknown>) => void }; writeOk?: boolean; crossServer?: Record<string, boolean>; locale?: string; current?: string } = {}) {
   const servers: FakeServer[] = over.servers ?? [
     { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true },
     { key: "http://workshop:4096", name: "workshop", state: "ready", isLocal: false, apex: true },
     { key: "http://bare:4096", name: "bare", state: "ready", isLocal: false, apex: false },
   ]
   let route: Record<string, unknown> = over.route ?? { kind: "session", server: "http://workshop:4096", sessionId: "ses_1", directory: "/w" }
-  let current = over.current ?? "http://workshop:4096"
+  let current: string | null = over.noCurrent ? null : over.current ?? "http://workshop:4096"
   const routeChanged = signal<[unknown]>()
   const localeChanged = signal<[]>()
   const serversChanged = signal<[]>()
@@ -95,9 +95,9 @@ function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; 
     async RpcAsync(_id: string, method: string, input: unknown, options?: { server?: string }) {
       rpcs.push({ server: options?.server, method, input })
       const key = options?.server ?? current
-      const s = servers.find((x) => x.key === key)
+      const s = servers.find((x) => x.key === key) ?? (over.hidden?.includes(key ?? "") ? { apex: true } : undefined)
       if (!s || !s.apex) return { ok: false, status: 404, text: "" }
-      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, crossServer: over.crossServer?.[key] !== false } } }
+      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, crossServer: over.crossServer?.[key ?? ""] !== false } } }
       if (method === "call.remote.start") return { ok: true, status: 200, text: "", json: { output: over.remote ?? { error: "stop here", code: "off" } } }
       if (method === "call.state" && over.state) return { ok: true, status: 200, text: "", json: { output: over.state() } }
       return { ok: true, status: 200, text: "", json: { output: { ok: true } } }
@@ -112,7 +112,7 @@ function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; 
       switch (name) {
         case "App": return { Locale: () => over.locale ?? "es", Route: () => route, RouteChanged: routeChanged, LocaleChanged: localeChanged, PluginDataDir: () => "/data", WriteDataFileAsync: async (name: string, text: string) => (over.writeOk === false ? { ok: false, error: "refused" } : (files.set(name, text), { ok: true })), ReadDataFileAsync: async (name: string) => files.get(name) ?? null, ListDataDirAsync: async () => [...files.keys()].map((name) => ({ name, path: name, dir: false })), DeleteDataFileAsync: async (name: string) => files.delete(name) }
         case "Server": return Server
-        case "Servers": return { List: () => servers, Current: () => current, Endpoint: (k: string) => ({ key: k, url: k, sameMachine: k === "local" }), Changed: serversChanged }
+        case "Servers": return { List: () => servers, Current: () => current, Endpoint: (k: string) => ({ key: k, url: servers.find((x) => x.key === k)?.url ?? k, sameMachine: k === "local" }), Changed: serversChanged }
         case "Toast": return { Info: (title: string, d?: string) => void toasts.push(`${title}|${d ?? ""}`), Error: () => ({}) }
         case "Process": return { Spawn: (spec: { program: string; args: string[]; stdin: string }) => (started.push(spec), over.helper ? working(over.helper) : { Write: () => false, Kill() {}, Running: () => false, Output: { Connect() {} }, Exited: { Connect(f: (e: unknown) => void) { setTimeout(() => f({ error: "no", timedOut: false, killed: false }), 1) } } }) }
         case "Sessions": return { Get: () => ({ title: "Fix login" }) }
@@ -181,6 +181,21 @@ console.log("a server without apex, and a server that is down")
   presser(down)()
   check("a server that is down is said by name and nothing is called", await until(() => textOf(down.draw()).includes("workshop")), textOf(down.draw()))
   check("no call was asked of any server", !down.rpcs.some((r) => r.method === "call.remote.start"))
+}
+
+console.log("the app names the server its own way")
+{
+  const mine: FakeServer = { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true, url: "http://127.0.0.1:49374" }
+  const other: FakeServer = { key: "http://other:4096", name: "other", state: "ready", isLocal: false, apex: true }
+  const session = (server?: string) => ({ kind: "session", ...(server ? { server } : {}), sessionId: "ses_1", directory: "/w" })
+  const called = async (w: ReturnType<typeof world>) => { await until(() => w.icon() !== null); presser(w)(); await until(() => w.rpcs.some((r) => r.method === "call.remote.start") || textOf(w.draw()).includes("No hay")); return w.rpcs.find((r) => r.method === "call.remote.start")?.server }
+  check("by its address, when the list has it as local", (await called(world({ servers: [mine, other], route: session("http://localhost:49374/"), current: "http://127.0.0.1:49374" }))) === "local")
+  check("not at all: the one the window works with", (await called(world({ servers: [{ ...mine, current: true }, other], route: session(), noCurrent: true }))) === "local")
+  check("not at all and nothing marked: the only one there is", (await called(world({ servers: [mine], route: session(), noCurrent: true }))) === "local")
+  check("one the list lacks, but apex answers there", (await called(world({ servers: [other], hidden: ["local"], route: session("local"), noCurrent: true }))) === "local")
+  const lost = world({ servers: [mine, other], route: session("http://gone:1"), noCurrent: true })
+  check("one that is neither listed nor answers: no other is called", (await called(lost)) === undefined)
+  check("and the message says what was seen", textOf(lost.draw()).includes("http://gone:1") && textOf(lost.draw()).includes("Mi PC"), textOf(lost.draw()))
 }
 
 console.log("the menu and the confirmation")
