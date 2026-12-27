@@ -216,7 +216,8 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
       const out = reply?.ok && isObj(reply.json) ? (isObj(reply.json.output) ? reply.json.output : isObj(reply.json.data) && isObj(reply.json.data.output) ? reply.json.data.output : reply.json) : undefined
       if (!out) {
         // What was not sent stays for the next try.
-        if (state) pending = { snapshot: state.snapshot, delegations: [...state.delegations, ...(pending?.delegations ?? [])], askCuts: [...state.askCuts, ...(pending?.askCuts ?? [])] }
+        const newer = pending as typeof state
+        if (state) pending = { snapshot: newer?.snapshot ?? state.snapshot, delegations: [...state.delegations, ...(newer?.delegations ?? [])], askCuts: [...state.askCuts, ...(newer?.askCuts ?? [])] }
         answers = [...mine, ...answers]
         lostSince ||= host.now()
         if (host.now() - lostSince > LOST_MS) {
@@ -230,7 +231,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
         if (Array.isArray(out.relays)) for (const request of out.relays) if (isObj(request)) void relay(request)
         if (isObj(out.handoff) && typeof out.handoff.server === "string") handoff = out.handoff.server
         // The server ended the call (window gone, or hang-up by the butler): the helper was sent `stop`.
-        if (out.active === false && !pending?.delegations.length && snap?.phase === "ended") break
+        if (out.active === false && snap?.phase === "ended") break
       }
       await Promise.race([host.sleep(SYNC_MS), new Promise<void>((done) => (wake = done))])
       wake = undefined
@@ -328,7 +329,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
       // Wait for the helper to say it connected, or why not.
       const waitUntil = host.now() + STARTED_MS
       while (outcomeEvent === undefined && host.now() < waitUntil && !ended) await host.sleep(50)
-      const outcome: HelperEvent | "timeout" = outcomeEvent ?? "timeout"
+      const outcome = (outcomeEvent ?? "timeout") as HelperEvent | "timeout"
       if (outcome === "timeout" || outcome.ev !== "started") {
         const failure = outcome === "timeout" ? { code: "connect", error: "The call helper did not connect." } : outcome.ev === "failed" ? { code: outcome.code, error: outcome.error } : { code: "failed", error: "The call helper ended." }
         finish(failure)
