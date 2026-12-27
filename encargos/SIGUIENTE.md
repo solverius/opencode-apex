@@ -1,24 +1,21 @@
-# Encargo: los textos para la persona, en el idioma de su OpenCode
+# Encargo: revisión y pruebas de las llamadas desde el escritorio, y arreglo de lo que falle
 
-Rama: `nube/idioma`, desde `origin/feat/2.4.42`.
+Rama: `nube/revision2`, desde `origin/feat/2.4.42`.
 
-**Regla de la persona dueña del proyecto:** todo lo que lee una persona sigue el idioma de la interfaz de OpenCode (inglés y español; cualquier otro, inglés).
-Los NOMBRES de los comandos no se traducen nunca (`/apex-flags`), pero sus descripciones sí. Lo que lee un modelo (prompts, descripciones y resultados de herramientas,
-habilidades) va siempre en inglés. Los registros técnicos, en inglés.
+Lo nuevo es la última unión (`git log -1 --merges`, y `git diff origin/nube/idioma...origin/feat/2.4.42`): la app de escritorio hace la llamada con un ayudante local.
+Archivos principales: `daemon/call-helper.ts`, `core/voice/helper-*.ts`, `core/voice/speech-meta.ts`, `core/voice-call-remote.ts`, `core/voice-call-federation.ts`, `core/voice-call-extras.ts`,
+`core/voice-call-route.ts`, `core/voice-call-created.ts`, `core/voice/call-credential.ts`, `gui/call*.ts`, y las uniones en `core/wb-voice-call-rpc.ts`, `core/voice/butler.ts` y `daemon/voice.ts`.
 
-**Se pide:**
-1. Averigua cómo saber el idioma de la interfaz en cada sitio: plugin de escritorio, terminal y servidor (el servidor hoy no lo sabe). Mira la API real de los tipos instalados y
-   el código abierto de OpenCode. Si el servidor no puede saberlo, que la app o el terminal se lo digan al apex de ese servidor, y que se recuerde. Con varias ventanas en idiomas distintos,
-   decide y explica. Una clave opcional para fijarlo a mano, sin escribir por defecto.
-2. Una sola pieza común de textos EN y ES (reutiliza `gui/i18n.ts` y lo que ya haya), sin copiar tablas. Una prueba que falle si falta una traducción o si un texto para personas se
-   escribe suelto.
-3. Aplícalo a: descripciones de los comandos, respuestas de `/apex-*` y `/learn-*`, avisos, formularios (`/apex-tour` incluido) y ayudas. Si una respuesta la lee también el modelo,
-   separa lo que ve la persona de lo que recibe el modelo; si no se puede, dilo y déjalo en inglés.
-4. Español correcto y llano: tildes, frases cortas, sin jerga ni calcos. El mayordomo se llama «mayordomo» en español y «butler» en inglés.
-5. Además, decisión ya tomada: `voice.call.instructions`, `voice.call.silenceSeconds` y `voice.call.workMinutes` pasan a contar solo desde la configuración global o personal
-   (`SENSITIVE_CONFIG_PATHS`). Prueba, documentación y CHANGELOG 2.4.42.
+1. Todas las comprobaciones y pruebas de COMUN.md, más `npm run typecheck:host`, `scripts/bridge-e2e.ts` y `scripts/desktop-call-e2e.ts` enteras.
+2. Revisión independiente de lo nuevo. Busca sobre todo:
+   - que las reglas del sí hablado (`test/wb-voice-answer`, `wb-voice-yes`, `wb-voice-permission-read`) se cumplan también cuando la llamada la lleva el ayudante, de punta a punta: a qué
+     pregunta responde, qué se oyó, repeticiones, retrasos y duplicados entre app y servidor. Repite esos casos pasando por el ayudante y la cola;
+   - la credencial de voz: que no salga en registros, eventos, errores, argumentos, archivos ni respuestas; quién puede pedirla; qué recibe un servidor ajeno;
+   - qué puede hacer un servidor ajeno o malicioso a la app y a los demás servidores (peticiones retransmitidas, rutas permitidas, nombres y títulos que lee el mayordomo como órdenes);
+   - el archivo del ayudante que la app escribe y ejecuta: permisos, sustitución por otro, versión vieja;
+   - automatizaciones y cambio de agente pedidos por voz: que no suban permisos ni salten el sí;
+   - dos ventanas, dos llamadas, app cerrada a mitad, servidor que se cae, procesos y micrófono que quedan abiertos;
+   - textos para personas sueltos o sin español (regla de `docs/LANGUAGE.md`), y documentación falsa.
+3. Arregla lo que encuentres y sea real: prueba que falle, arreglo, prueba en verde. Si un arreglo pide una decisión de la persona, no lo hagas y explícalo.
 
-Otro trabajo está haciendo a la vez las llamadas desde el escritorio (`gui/call*.ts`, `daemon/call.ts`, `core/voice/*`): ahí toca solo lo imprescindible.
-
-Todas las comprobaciones y pruebas de COMUN.md, más `npm run typecheck:host` y `scripts/bridge-e2e.ts` entera. Esta rama une varios trabajos: si falla algo que no es tuyo, arréglalo si es
-claro y dilo en el informe.
+En INFORME.md: tabla de hallazgos (gravedad, archivo, repro, arreglo, prueba), resultados y lo no probado. Di claramente si publicarías.
