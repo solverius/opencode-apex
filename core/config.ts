@@ -180,6 +180,8 @@ export interface AdvisorConfig {
 }
 
 export interface ApexConfig {
+  /** The language of apex's texts for the person. Unset: the language of the OpenCode window or terminal (core/language.ts). */
+  language?: "en" | "es"
   /** How much apex does on its own, for every function whose own key is not written (core/autonomy.ts). Unset: each function's own default. */
   autonomy?: AutonomyLevel
   redact: RedactConfig
@@ -1198,6 +1200,8 @@ const voiceConfigSchema = z.object({
 export const apexConfigSchema = z.object({
   // One level for every function that acts on its own (core/autonomy-table.ts, docs/AUTONOMY.md). Unset: nothing changes. Global or personal only.
   autonomy: z.enum(AUTONOMY_LEVELS).optional(),
+  // Language of the texts for the person (core/language.ts, docs/LANGUAGE.md). Unset: the one of the OpenCode interface. Global or personal only.
+  language: z.enum(["en", "es"]).optional(),
   redact: redactConfigSchema.default(() => ({ mode: "strict" as const, patterns: [], bundles: [...DEFAULT_BUNDLES], minConfidence: "medium" as const, allowlist: [], prefix: "[SECRET:", suffix: "]", key: "", restore: { toolInput: true }, source: { enabled: false, incremental: true } })),
   cred: credConfigSchema.default(() => credConfigSchema.parse({})),
   extras: extrasConfigSchema.default(() => extrasConfigSchema.parse({})),
@@ -1639,6 +1643,8 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "projectConfig",
   // How much apex does on its own (docs/AUTONOMY.md): a repository must never raise it.
   "autonomy",
+  // The language the person reads: theirs to choose, never a repository's.
+  "language",
   // Module switches
   "modules.redact",
   "modules.cred",
@@ -1717,10 +1723,14 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "voice.call.recentChat",
   // What the voice model is told, may call and is asked to transcribe decides what the call can do and what is sent: global only.
   "voice.call.prompt",
+  "voice.call.instructions",
   "voice.call.tools",
   "voice.call.vocabulary",
   "voice.call.transcription",
   "voice.call.turnDetection",
+  // When a forgotten call hangs up: a repository could otherwise keep a paid call open.
+  "voice.call.silenceSeconds",
+  "voice.call.workMinutes",
   "usage.dbPath",
   // Recall embeddings: a mode change starts a local download (runtime ~138 MB plus a ~130 MB model), so only the
   // global config may set it.

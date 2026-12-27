@@ -62,6 +62,7 @@ import { mergeGuardAgents } from "./core/guard.js"
 import { learnBlockers } from "./core/learn-librarian.js"
 import { register as registerBrowser, createDefaultBrowserConfig, type BrowserConfigShape } from "./browser.js"
 import { registerCentralRpc } from "./core/rpc.js"
+import { registerLanguage } from "./core/language.js"
 import { registerProjectTrust } from "./core/project-trust.js"
 import { rememberLoaded } from "./core/loaded-config.js"
 import { registerConfigCommands } from "./core/config-commands.js"
@@ -230,6 +231,9 @@ export default Plugin.define({
       yield* Effect.logInfo(
         `[apex] config: inline=${loaded.sources.inline} global=${loaded.sources.global} local=${loaded.sources.local} project=${loaded.sources.project ?? false} personal=${loaded.sources.personal ?? false} · global=${loaded.paths.global} · local=${loaded.paths.local}${loaded.explain?.project.personalFile ? ` · personal=${loaded.explain.project.personalFile}` : ""}${loaded.explain?.project.projectless ? " · no project" : ""}`,
       )
+
+      // Before any command: their descriptions and answers follow the language of the person (core/language.ts).
+      yield* isolate("language", registerLanguage(ctx, validatedConfig.language))
 
       // What this load read, for settings.explain ("changed since load", core/loaded-config.ts).
       if (loaded.explain) rememberLoaded(projectDir, { fingerprint: loaded.explain.fingerprint, signatures: loaded.explain.signatures, at: Date.now() })

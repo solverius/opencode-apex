@@ -21,6 +21,7 @@
  */
 
 import plugin from "@opencode/plugin"
+import { onLanguage } from "./language"
 import ui from "@opencode/ui"
 import { RPC_ID } from "./cred-types"
 import {
@@ -880,7 +881,7 @@ export function attachSettings(ctx: WindowCtx): void {
     void loadSchema()
     void load()
   })
-  App.LocaleChanged.Connect(() => {
+  onLanguage(App, () => {
     publish()
     touch()
   })
