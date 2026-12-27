@@ -163,9 +163,9 @@ console.log("a butler of one server for a session of another")
     now: Date.now,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
   })
-  const started = (await handlers["call.remote.start"]!({ sessionID: "ses_7", directory: "/w", lang: "en", originServer: "http://predator:4096", servers: [{ key: "http://predator:4096", name: "predator" }] } as never)) as Record<string, unknown>
-  check("the butler's origin is the session of the other server, by its composed id, and it gets the app's bridge", started.ok === true && seen[0]?.origin.sessionID === compose("http://predator:4096", "ses_7") && seen[0]?.hasRemote === true, seen)
-  check("the other servers of the app are known to it", bridgeOf?.servers().map((x) => x.name).join() === "predator")
+  const started = (await handlers["call.remote.start"]!({ sessionID: "ses_7", directory: "/w", lang: "en", originServer: "http://workshop:4096", servers: [{ key: "http://workshop:4096", name: "workshop" }] } as never)) as Record<string, unknown>
+  check("the butler's origin is the session of the other server, by its composed id, and it gets the app's bridge", started.ok === true && seen[0]?.origin.sessionID === compose("http://workshop:4096", "ses_7") && seen[0]?.hasRemote === true, seen)
+  check("the other servers of the app are known to it", bridgeOf?.servers().map((x) => x.name).join() === "workshop")
   bridgeOf!.requestHandoff("local")
   const sync = (await handlers["call.remote.sync"]!({} as never)) as { handoff?: { server: string } }
   const again = (await handlers["call.remote.sync"]!({} as never)) as { handoff?: { server: string } }

@@ -68,11 +68,11 @@ interface FakeServer { key: string; name: string; state: string; isLocal: boolea
 function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; locale?: string; current?: string } = {}) {
   const servers: FakeServer[] = over.servers ?? [
     { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true },
-    { key: "http://predator:4096", name: "predator", state: "ready", isLocal: false, apex: true },
+    { key: "http://workshop:4096", name: "workshop", state: "ready", isLocal: false, apex: true },
     { key: "http://bare:4096", name: "bare", state: "ready", isLocal: false, apex: false },
   ]
-  let route: Record<string, unknown> = over.route ?? { kind: "session", server: "http://predator:4096", sessionId: "ses_1", directory: "/w" }
-  let current = over.current ?? "http://predator:4096"
+  let route: Record<string, unknown> = over.route ?? { kind: "session", server: "http://workshop:4096", sessionId: "ses_1", directory: "/w" }
+  let current = over.current ?? "http://workshop:4096"
   const routeChanged = signal<[unknown]>()
   const localeChanged = signal<[]>()
   const serversChanged = signal<[]>()
@@ -151,7 +151,7 @@ console.log("a call goes where the person is looking")
   presser(w)()
   check("the butler of the session's server is asked for the call, with the session", await until(() => w.rpcs.some((r) => r.method === "call.remote.start")), w.rpcs.map((r) => `${r.server}:${r.method}`))
   const start = w.rpcs.find((r) => r.method === "call.remote.start")!
-  check("it is that server (predator), in the window's language, with the session on screen and the other servers listed", start.server === "http://predator:4096" && (start.input as { lang: string; sessionID: string; mode: string }).lang === "es" && (start.input as { sessionID: string }).sessionID === "ses_1" && (start.input as { servers: unknown[] }).servers.length === 3, start)
+  check("it is that server (workshop), in the window's language, with the session on screen and the other servers listed", start.server === "http://workshop:4096" && (start.input as { lang: string; sessionID: string; mode: string }).lang === "es" && (start.input as { sessionID: string }).sessionID === "ses_1" && (start.input as { servers: unknown[] }).servers.length === 3, start)
   check("the server's refusal is shown in the drawer, in words", await until(() => textOf(w.draw()).includes("llamada") || textOf(w.draw()).length > 0), textOf(w.draw()))
 }
 
@@ -167,7 +167,7 @@ console.log("a server without apex, and a server that is down")
   await until(() => down.icon() !== null)
   down.servers[1]!.state = "failed"
   presser(down)()
-  check("a server that is down is said by name and nothing is called", await until(() => textOf(down.draw()).includes("predator")), textOf(down.draw()))
+  check("a server that is down is said by name and nothing is called", await until(() => textOf(down.draw()).includes("workshop")), textOf(down.draw()))
   check("no call was asked of any server", !down.rpcs.some((r) => r.method === "call.remote.start"))
 }
 
@@ -178,7 +178,7 @@ console.log("the menu and the confirmation")
   const arrow = (w.icon()!.children as Node[])[1]!
   ;(arrow.props.onPress as () => void)()
   const drawn = textOf(w.draw())
-  check("the arrow lists this session and the butler of each server with apex", drawn.includes("Esta sesión") && drawn.includes("Mayordomo de Mi PC") && drawn.includes("Mayordomo de predator") && !drawn.includes("Mayordomo de bare"), drawn)
+  check("the arrow lists this session and the butler of each server with apex", drawn.includes("Esta sesión") && drawn.includes("Mayordomo de Mi PC") && drawn.includes("Mayordomo de workshop") && !drawn.includes("Mayordomo de bare"), drawn)
   const items = find(w.draw(), (n) => n.kind === "button")
   const local = items.find((b) => String(b.props.text).includes("Mi PC"))!
   ;(local.props.onPress as () => void)()
@@ -187,14 +187,14 @@ console.log("the menu and the confirmation")
   await until(() => asked.icon() !== null)
   presser(asked)()
   await until(() => textOf(asked.draw()).includes("Llamar al mayordomo"))
-  check("with the setting on it asks before calling, in the interface language", textOf(asked.draw()).includes("¿Llamar al mayordomo de predator?") && !asked.rpcs.some((r) => r.method === "call.remote.start"), textOf(asked.draw()))
+  check("with the setting on it asks before calling, in the interface language", textOf(asked.draw()).includes("¿Llamar al mayordomo de workshop?") && !asked.rpcs.some((r) => r.method === "call.remote.start"), textOf(asked.draw()))
   const yes = find(asked.draw(), (n) => n.kind === "button" && String(n.props.text) === "Llamar")[0]!
   ;(yes.props.onPress as () => void)()
   check("yes starts it", await until(() => asked.rpcs.some((r) => r.method === "call.remote.start")))
   const english = world({ locale: "en-US", confirm: true })
   await until(() => english.icon() !== null)
   presser(english)()
-  check("and in English", await until(() => textOf(english.draw()).includes("Call the butler of predator?")), textOf(english.draw()))
+  check("and in English", await until(() => textOf(english.draw()).includes("Call the butler of workshop?")), textOf(english.draw()))
 }
 
 console.log("the shortcut and the notices")
@@ -205,7 +205,7 @@ console.log("the shortcut and the notices")
   w.event("rpc.apex-ui.call.shortcut", { nonce: "n1", window: "someone-else" })
   await wait(30)
   check("a shortcut for another window is ignored", !w.rpcs.some((r) => r.method === "call.route" && (r.input as { ack?: string }).ack))
-  const mine = (w.rpcs.find((r) => r.method === "call.route")?.input ?? (await (async () => { w.setRoute({ kind: "session", server: "http://predator:4096", sessionId: "ses_2", directory: "/w" }); await wait(20); return w.rpcs.find((r) => r.method === "call.route")?.input })())) as { window: string }
+  const mine = (w.rpcs.find((r) => r.method === "call.route")?.input ?? (await (async () => { w.setRoute({ kind: "session", server: "http://workshop:4096", sessionId: "ses_2", directory: "/w" }); await wait(20); return w.rpcs.find((r) => r.method === "call.route")?.input })())) as { window: string }
   w.rpcs.length = 0
   w.event("rpc.apex-ui.call.shortcut", { nonce: "n7", window: mine.window })
   check("one for this window is answered at once and starts the call", await until(() => w.rpcs.some((r) => r.method === "call.route" && (r.input as { ack?: string }).ack === "n7")) && (await until(() => w.rpcs.some((r) => r.method === "call.remote.start"))), w.rpcs.map((r) => r.method))

@@ -19,9 +19,9 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 }
 
 const local: ServerView = { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true }
-const predator: ServerView = { key: "http://predator:4096", name: "predator", state: "ready", isLocal: false, apex: true }
+const workshop: ServerView = { key: "http://workshop:4096", name: "workshop", state: "ready", isLocal: false, apex: true }
 const bare: ServerView = { key: "http://bare:4096", name: "bare", state: "ready", isLocal: false, apex: false }
-const base = (over: Partial<TargetInput> = {}): TargetInput => ({ route: { kind: "session", server: predator.key, sessionId: "ses_1", directory: "/w" }, current: predator.key, servers: [local, predator, bare], mode: "butler", crossServer: true, ...over })
+const base = (over: Partial<TargetInput> = {}): TargetInput => ({ route: { kind: "session", server: workshop.key, sessionId: "ses_1", directory: "/w" }, current: workshop.key, servers: [local, workshop, bare], mode: "butler", crossServer: true, ...over })
 const dest = (t: ReturnType<typeof chooseTarget>): Destination => {
   if (!t.ok) throw new Error(`refused: ${t.reason}`)
   return t
@@ -30,17 +30,17 @@ const dest = (t: ReturnType<typeof chooseTarget>): Destination => {
 console.log("a session on screen")
 {
   const d = dest(chooseTarget(base()))
-  check("butler mode: the butler of the session's server, with the session as origin", d.mode === "butler" && d.host === predator.key && d.decider === "server" && d.origin?.sessionId === "ses_1" && d.origin.server === predator.key && d.notice === undefined, d)
+  check("butler mode: the butler of the session's server, with the session as origin", d.mode === "butler" && d.host === workshop.key && d.decider === "server" && d.origin?.sessionId === "ses_1" && d.origin.server === workshop.key && d.notice === undefined, d)
   const s = dest(chooseTarget(base({ mode: "session" })))
-  check("session mode: that session, run by that server's apex", s.mode === "session" && s.host === predator.key && s.decider === "server" && s.origin?.sessionId === "ses_1")
-  const other = dest(chooseTarget(base({ route: { kind: "session", server: local.key, sessionId: "ses_9" }, current: predator.key })))
+  check("session mode: that session, run by that server's apex", s.mode === "session" && s.host === workshop.key && s.decider === "server" && s.origin?.sessionId === "ses_1")
+  const other = dest(chooseTarget(base({ route: { kind: "session", server: local.key, sessionId: "ses_9" }, current: workshop.key })))
   check("the window's server is not what counts: the session's server is", other.host === local.key && other.origin?.server === local.key)
 }
 
 console.log("other pages")
 {
-  const home = dest(chooseTarget(base({ route: { kind: "home", server: predator.key }, current: predator.key })))
-  check("home: the butler of the window's server, no origin", home.mode === "butler" && home.host === predator.key && home.origin === undefined)
+  const home = dest(chooseTarget(base({ route: { kind: "home", server: workshop.key }, current: workshop.key })))
+  check("home: the butler of the window's server, no origin", home.mode === "butler" && home.host === workshop.key && home.origin === undefined)
   const draft = dest(chooseTarget(base({ route: { kind: "draft" }, current: local.key })))
   check("a draft or settings page: the window's server", draft.host === local.key)
   const none = chooseTarget(base({ route: { kind: "home" }, current: null }))
@@ -65,22 +65,22 @@ console.log("a server without apex")
 
 console.log("a server that is down")
 {
-  const down = chooseTarget(base({ servers: [local, { ...predator, state: "failed" }, bare] }))
-  check("it is reported with its name", !down.ok && down.reason === "down" && down.server === "predator")
-  check("and the line says that no other is called", !down.ok && /predator/.test(refusalLine("en", down)) && /No llamo a otro/.test(refusalLine("es", down)))
-  const localDown = chooseTarget(base({ servers: [{ ...local, state: "stopped" }, predator, bare], route: { kind: "session", server: bare.key, sessionId: "s" }, current: bare.key }))
+  const down = chooseTarget(base({ servers: [local, { ...workshop, state: "failed" }, bare] }))
+  check("it is reported with its name", !down.ok && down.reason === "down" && down.server === "workshop")
+  check("and the line says that no other is called", !down.ok && /workshop/.test(refusalLine("en", down)) && /No llamo a otro/.test(refusalLine("es", down)))
+  const localDown = chooseTarget(base({ servers: [{ ...local, state: "stopped" }, workshop, bare], route: { kind: "session", server: bare.key, sessionId: "s" }, current: bare.key }))
   check("a no-apex server whose local butler is down reports the local one", !localDown.ok && localDown.reason === "down" && localDown.server === "Mi PC")
-  const starting = chooseTarget(base({ servers: [local, { ...predator, state: "starting" }] }))
+  const starting = chooseTarget(base({ servers: [local, { ...workshop, state: "starting" }] }))
   check("a server still starting is not a place to call", !starting.ok && starting.reason === "down")
 }
 
 console.log("the menu")
 {
-  const items = menuItems({ route: base().route, servers: [local, predator, bare, { ...bare, key: "x", name: "dead", state: "failed", apex: true }] })
-  check("this session first, then the butler of each server that may have one, with the dead one marked", items[0]!.id === "session" && items.slice(1).map((i) => i.name).join() === "Mi PC,predator,dead" && items[3]!.down === true, items)
+  const items = menuItems({ route: base().route, servers: [local, workshop, bare, { ...bare, key: "x", name: "dead", state: "failed", apex: true }] })
+  check("this session first, then the butler of each server that may have one, with the dead one marked", items[0]!.id === "session" && items.slice(1).map((i) => i.name).join() === "Mi PC,workshop,dead" && items[3]!.down === true, items)
   check("no session on screen: no 'this session' entry", menuItems({ route: { kind: "home" }, servers: [local] }).every((i) => i.id !== "session"))
   const other = dest(chooseTarget(base({ choice: { kind: "butler", server: local.key } })))
-  check("another butler: that server's, keeping the session on screen as origin (across servers)", other.host === local.key && other.mode === "butler" && other.origin?.server === predator.key, other)
+  check("another butler: that server's, keeping the session on screen as origin (across servers)", other.host === local.key && other.mode === "butler" && other.origin?.server === workshop.key, other)
   const noCross = dest(chooseTarget(base({ choice: { kind: "butler", server: local.key }, crossServer: false })))
   check("across servers with crossServer off: no origin", noCross.origin === undefined && noCross.notice === "no-cross")
   const sess = dest(chooseTarget(base({ choice: { kind: "session" }, mode: "butler" })))
@@ -92,14 +92,14 @@ console.log("the menu")
 console.log("words")
 {
   const d = dest(chooseTarget(base()))
-  check("the butler's greeting, exact, in Spanish and English", greetingLine("es", d) === "Aló, mayordomo de predator, dime." && greetingLine("en-US", d) === "Hello, butler of predator, go ahead.")
+  check("the butler's greeting, exact, in Spanish and English", greetingLine("es", d) === "Aló, mayordomo de workshop, dime." && greetingLine("en-US", d) === "Hello, butler of workshop, go ahead.")
   const s = dest(chooseTarget(base({ mode: "session" })))
-  check("the session's greeting names the server", greetingLine("es-MX", s) === "Aló, sesión de predator, dime." && greetingLine("fr", s) === "Hello, session on predator, go ahead.")
+  check("the session's greeting names the server", greetingLine("es-MX", s) === "Aló, sesión de workshop, dime." && greetingLine("fr", s) === "Hello, session on workshop, go ahead.")
   check("a name that could break out is cleaned and short", speakable('x"}\n<b>' + "y".repeat(80)).length <= 40 && !/["{}<>\n]/.test(speakable('x"}\n<b>')))
-  check("the drawer's line and the confirmation", callingLine("es", d) === "Llamando al mayordomo de predator" && confirmLine("es", d) === "¿Llamar al mayordomo de predator?" && confirmLine("en", d) === "Call the butler of predator?")
+  check("the drawer's line and the confirmation", callingLine("es", d) === "Llamando al mayordomo de workshop" && confirmLine("es", d) === "¿Llamar al mayordomo de workshop?" && confirmLine("en", d) === "Call the butler of workshop?")
   check("notices exist in both languages", noticeLine("es", "no-apex", "bare").includes("mayordomo local") && noticeLine("en", "no-apex-session", "bare").includes("screen") && noticeLine("en", "no-cross", "x").length > 10)
-  const unknown = dest(chooseTarget(base({ servers: [local, { ...predator, apex: undefined }] })))
-  check("apex not asked yet counts as present: the call itself finds out", unknown.host === predator.key)
+  const unknown = dest(chooseTarget(base({ servers: [local, { ...workshop, apex: undefined }] })))
+  check("apex not asked yet counts as present: the call itself finds out", unknown.host === workshop.key)
 }
 
 console.log(`\n${passed} ✓ · ${failed} ✗`)
