@@ -35,7 +35,7 @@ const writeInfo = (paths: { mcp: string; bridge: string }, port = 4711) => {
   writeFileSync(paths.bridge, JSON.stringify({ key: KEY }))
 }
 
-function harness(options: { info?: boolean; forced?: "daemon" | "process"; ensure?: () => Promise<any>; mcpReply?: () => any; port?: number } = {}) {
+function harness(options: { info?: boolean; forced?: "daemon" | "process"; ensure?: () => Promise<any>; mcpReply?: () => any; port?: number; reload?: null | (() => Promise<void>); retryMs?: number } = {}) {
   const { paths } = fresh()
   if (options.info !== false) writeInfo(paths, options.port)
   const calls = { ensure: 0, register: 0, reload: 0, requests: [] as string[], notices: [] as string[], logs: [] as string[] }
@@ -59,7 +59,14 @@ function harness(options: { info?: boolean; forced?: "daemon" | "process"; ensur
     },
     register: async () => void calls.register++,
     processEntry: () => ({ type: "local", command: ["x"] }),
-    reload: async () => void calls.reload++,
+    reload:
+      options.reload === null
+        ? null
+        : async () => {
+            calls.reload++
+            await options.reload?.()
+          },
+    ...(options.retryMs !== undefined ? { retryMs: options.retryMs } : {}),
     notify: (text: string) => calls.notices.push(text),
     log: (text: string) => calls.logs.push(text),
     intervalMs: 50,
@@ -176,6 +183,87 @@ console.log("vigilancia")
   const seen = h.calls.ensure
   await sleep(150)
   check("al descargar el plugin deja de vigilar", h.calls.ensure === seen, { seen, now: h.calls.ensure })
+}
+
+console.log("un arranque lento cuenta una vez, y se vuelve al daemon (P3)")
+{
+  let starts = 0
+  let running: Promise<never> | null = null
+  // As endpoints.ts does: whoever asks while the daemon starts shares that start.
+  const start = async (): Promise<never> => {
+    starts++
+    await sleep(180)
+    throw new Error("did not start")
+  }
+  const h = harness({ ensure: () => (running ??= start().finally(() => (running = null))) })
+  await h.link.start()
+  h.link.entry()
+  const stop = h.link.watch() // a round every 50 ms, a start that hangs for 180 ms
+  await sleep(230)
+  check("un solo arranque fallido, con varias rondas encima, no pasa a process", h.link.mode() === "daemon" && h.calls.notices.length === 0, { starts, mode: h.link.mode() })
+  await sleep(260)
+  check("dos arranques seguidos, sí", h.link.mode() === "process" && starts >= 2 && h.calls.notices.length === 1, { starts, mode: h.link.mode() })
+  stop()
+}
+{
+  let up = false
+  let tries = 0
+  const h = harness({
+    retryMs: 60,
+    ensure: async () => {
+      tries++
+      return up ? { info: { pid: 1, port: 1, token: "x", version: "t", startedAt: 1 }, request: async () => ({ port: 4711, bridge: true }) } : null
+    },
+  })
+  await h.link.start()
+  h.link.entry()
+  await h.link.tick()
+  await h.link.tick()
+  check("respaldo: la entrada es local", h.link.mode() === "process" && (h.link.entry() as any).type === "local")
+  await h.link.tick()
+  check("en respaldo no insiste antes de tiempo", tries === 2, tries)
+  await sleep(80)
+  await h.link.tick()
+  check("prueba otra vez, falla y espera más", tries === 3 && h.link.mode() === "process", tries)
+  up = true
+  await sleep(140)
+  await h.link.tick()
+  check("el daemon vuelve: entrada remota otra vez, sin recargar OpenCode a mano ni otro aviso", h.link.mode() === "daemon" && (h.link.entry() as any).type === "remote" && h.calls.reload === 2 && h.calls.notices.length === 1, h.calls)
+}
+{
+  let release!: () => void
+  const h = harness({ ensure: () => new Promise((_, reject) => (release = () => reject(new Error("late")))) })
+  await h.link.start()
+  h.link.entry()
+  const stop = h.link.watch()
+  await sleep(10)
+  stop()
+  release()
+  await sleep(10)
+  check("una ronda que acaba tras descargar el proyecto no cambia nada", h.link.mode() === "daemon" && h.calls.reload === 0 && h.calls.notices.length === 0)
+}
+
+console.log("un OpenCode sin mcp.reload, o con uno que falla (P10)")
+{
+  const h = harness({ reload: null, mcpReply: () => ({ port: 5555, bridge: true }) })
+  await h.link.start()
+  h.link.entry()
+  for (let i = 0; i < 3; i++) await h.link.tick()
+  check("el puerto cambia: no cuenta como fallo del daemon y se dice qué hacer", h.link.mode() === "daemon" && h.calls.notices.every((n) => n.includes("Restart OpenCode")) && h.calls.notices.length > 0, h.calls.notices)
+}
+{
+  const h = harness({ reload: null, ensure: async () => null })
+  await h.link.start()
+  h.link.entry()
+  for (let i = 0; i < 3; i++) await h.link.tick()
+  check("sin poder cambiar la entrada no dice que pasa a un proceso, y sigue vigilando", h.link.mode() === "daemon" && h.calls.ensure === 3 && !h.calls.notices.some((n) => n.includes("local process")), h.calls)
+}
+{
+  const h = harness({ reload: async () => { throw new Error("reload failed") }, mcpReply: () => ({ port: 5555, bridge: true }) })
+  await h.link.start()
+  h.link.entry()
+  for (let i = 0; i < 3; i++) await h.link.tick()
+  check("una recarga que falla se reintenta y tampoco apaga el puente", h.link.mode() === "daemon" && h.calls.reload === 3 && h.calls.notices.length === 0, h.calls)
 }
 
 console.log(`\n${passed} ok, ${failed} fallos`)

@@ -17,12 +17,17 @@
  * - un glob nunca casa `*.delta`, `session.tool.progress` ni `pty.*` (solo por nombre exacto);
  * - no se admite `*` solo; un glob que puede casar `session.*` exige `sessionID`;
  * - cada stream tiene un cubo de 10 fichas que se rellena a 1/s; lo que sobra se cuenta y
- *   viaja como `dropped: n` en el siguiente evento de ese stream;
+ *   viaja como `dropped: n` en el siguiente evento de ese stream. `callback.received` no descarta:
+ *   lo que pasa del ritmo espera su turno en la cola del stream;
+ * - un callback no se pierde: su stream lleva en el cursor (`<epoch>.<seq>.c<n>`) el último callback
+ *   entregado (`n` es el contador del almacén del daemon, que está en disco), y al abrirse pide los no leídos
+ *   posteriores (`openCallbacks`). El orden en que se abran los streams y los reinicios no importan;
  * - un evento de sesión sin `location` (session.execution.*, session.usage.updated) se localiza
  *   con `GET /api/session/:id` (mcp/session-location.ts); sin localizar, se descarta;
  * - guarda de auto-disparo: mientras un turno lo ha iniciado una automation (mensaje `msg_aut_*` o
  *   `metadata.automation`), no se entregan los eventos de esa sesión a streams `opencode.event`,
  *   salvo `includeAutomationTurns: true`. El turno acaba con session.execution.succeeded|failed|interrupted.
+ *   Si no se vio empezar el turno (el feed se abrió o se cortó a mitad), se pregunta a OpenCode (`lookupTurn`).
  *
  * stdout es solo JSON-RPC: los avisos van por `log` (stderr en el proceso real).
  */
@@ -55,6 +60,10 @@ export const TURN_END = new Set(["session.execution.succeeded", "session.executi
 /** Prefijo de los mensajes que crea una automation (`msg_aut_<automationID>_<run>`). */
 export const AUTOMATION_MESSAGE_PREFIX = "msg_aut_"
 const TURN_CAP = 2000
+/** Events that exist only inside a turn: the ones whose turn is looked up when its start was not seen. */
+const IN_TURN = /^session\.(execution|step|tool|text|reasoning)\./
+/** Callbacks waiting in one stream; past it the stream asks for the rest (`openCallbacks`) once it has sent these. */
+export const CALLBACK_QUEUE_CAP = 1000
 
 const OBJECT = { type: "object", additionalProperties: true } as const
 
@@ -81,7 +90,8 @@ export const EVENT_TYPES = [
     name: "callback.received",
     description:
       "A callback message arrived (apex_callback_create). Args: callback (id or name). Data is a reference only: " +
-      "{ callback, name?, messageID, method, size, receivedAt }. Read the body with apex_callback_read.",
+      "{ callback, name?, messageID, method, size, receivedAt }. Read the body with apex_callback_read. Never dropped: " +
+      "a burst is paced, and one may arrive twice (same event id).",
     delivery: ["push"],
     inputSchema: { type: "object", properties: { callback: { type: "string" } } },
     payloadSchema: OBJECT,
@@ -263,6 +273,11 @@ export class TokenBucket {
     this.tokens -= 1
     return true
   }
+
+  /** Milliseconds until the next token. */
+  wait(): number {
+    return Math.max(1, Math.ceil(((1 - this.tokens) / this.perSecond) * 1000))
+  }
 }
 
 /** Un turno que inició una automation (msg_aut_* o metadata.automation) en el mensaje de usuario que lo abre. */
@@ -332,6 +347,17 @@ export interface EventsOptions {
   readonly heartbeatMs?: number
   /** `GET /api/session/:id` → su location (null si no existe). Sin él, los eventos de sesión sin location se descartan. */
   readonly lookupSession?: (sessionID: string) => Promise<SessionLocation | null>
+  /**
+   * Who opened the last turn of a session (its last user message); null when unknown. Asked once per session, only for an event
+   * of a turn whose start was not seen. Without it, or when it fails, the event is delivered.
+   */
+  readonly lookupTurn?: (sessionID: string) => Promise<"automation" | "user" | null>
+  /**
+   * The unread callbacks after `after`, oldest first, for a `callback.received` stream that just opened (or that fell behind).
+   * `after` in the answer: where the stream really starts (0 when the store is behind the cursor: it was reset). A source that
+   * cannot answer now returns no items and sends them later through `ingestCallback`.
+   */
+  readonly openCallbacks?: (after: number) => { readonly after: number; readonly items: readonly Record<string, unknown>[] }
   /** Suscripciones vivas tras cada alta o baja (mcp/idle-streams.ts abre y cierra el feed con ello). */
   readonly onStreamsChanged?: (count: number) => void
   /** What the bridge lets through (`events.sources`). Default: opencode and external. */
@@ -345,13 +371,15 @@ export interface EventsServer {
   readonly ingestOpenCode: (raw: unknown) => void
   /** Un callback recibido del daemon (referencia). */
   readonly ingestCallback: (data: Record<string, unknown>) => void
-  /** El feed se ha cortado: lo siguiente se marca como truncado. */
+  /** The daemon's callback counter: a stream ahead of it (the store was reset) starts again from 0. */
+  readonly callbacksHead: (seq: number) => void
+  /** El feed se ha cortado: lo siguiente de cada stream se marca como truncado (los callbacks no: se repiten del almacén). */
   readonly markGap: () => void
   /** Espera a que se vacíe la cola de redacción (pruebas y cierre). */
   readonly flush: () => Promise<void>
   readonly close: () => void
   /** Contadores de depuración: `unresolved` = eventos de sesión descartados porque no se pudo localizar su sesión. */
-  readonly stats: () => { seq: number; streams: number; pending: number; unresolved: number }
+  readonly stats: () => { seq: number; streams: number; callbackStreams: number; pending: number; unresolved: number }
 }
 
 interface Entry {
@@ -390,7 +418,20 @@ interface Stream {
   readonly bucket: TokenBucket
   readonly maxAgeMs?: number
   dropped: number
-  cursor: number
+  /** Something may be missing before this stream's next event: it says `truncated: true`. */
+  gap: boolean
+  /** callback.received: the counter of the last callback sent, of the last one queued, and the ones waiting. */
+  after: number
+  queued: number
+  readonly waiting: { readonly seq: number | null; readonly entry: Entry }[]
+  behind: boolean
+  pump: ReturnType<typeof setTimeout> | null
+}
+
+/** The callback counter a cursor carries (`<epoch>.<seq>.c<n>`); 0 (every unread callback) without one. */
+function callbackAfter(cursor: string | null): number {
+  const match = /\.c(\d{1,15})$/.exec(cursor ?? "")
+  return match ? Number(match[1]) : 0
 }
 
 const trimSlash = (path: string) => (path.length > 1 ? path.replace(/[\\/]+$/, "") : path)
@@ -427,7 +468,10 @@ export function createEvents(options: EventsOptions): EventsServer {
   let unresolved = 0
   let seq = 0
   let keySeq = 0
-  let gapPending = false
+  /** `seq` when the last gap happened: a cursor at or before it may have missed something. */
+  let gapAt = -1
+  /** Sessions whose turn state is known since the last gap (a start or an end was seen, or OpenCode was asked). */
+  const observed = new Set<string>()
   let timer: ReturnType<typeof setTimeout> | null = null
   let flushing: Promise<void> | null = null
 
@@ -436,8 +480,10 @@ export function createEvents(options: EventsOptions): EventsServer {
   const error = (id: string | number, code: number, message: string) => send({ id, error: { code, message } })
   const reply = (id: string | number, result: Record<string, unknown>) => send({ id, result: { resultType: "complete", ...result } })
 
+  /** What a stream resumes from. A callback stream's cursor names the last callback it sent, which outlives this process. */
+  const cursorOf = (stream: Stream, at = seq) => (stream.name === "callback.received" ? `${epoch}.${at}.c${stream.after}` : `${epoch}.${at}`)
+
   const deliver = (stream: Stream, entry: Entry) => {
-    stream.cursor = entry.seq
     if (!stream.bucket.take()) {
       stream.dropped++
       return
@@ -448,17 +494,101 @@ export function createEvents(options: EventsOptions): EventsServer {
       data = { ...data, dropped: stream.dropped }
       stream.dropped = 0
     }
+    if (stream.gap) {
+      data = { ...data, truncated: true }
+      stream.gap = false
+    }
+    emit(stream, entry, data, `${epoch}.${entry.seq}`)
+  }
+
+  const emit = (stream: Stream, entry: Entry, data: Record<string, unknown>, eventId: string) =>
     send({
       method: "notifications/events/event",
       params: {
-        eventId: `${epoch}.${entry.seq}`,
+        eventId,
         name: entry.name,
         timestamp: new Date(entry.at).toISOString(),
         data,
-        cursor: `${epoch}.${entry.seq}`,
+        cursor: cursorOf(stream, entry.seq),
         _meta: { [SUBSCRIPTION_ID]: stream.id },
       },
     })
+
+  // -- Callbacks: queued per stream, paced, never dropped -----------------------
+
+  const queueCallback = (stream: Stream, item: { readonly seq: number | null; readonly entry: Entry }) => {
+    if (item.seq !== null && item.seq <= stream.queued) return
+    if (stream.behind || !matches(stream, item.entry)) return
+    if (stream.waiting.length >= CALLBACK_QUEUE_CAP) {
+      stream.behind = true
+      return
+    }
+    if (item.seq !== null) stream.queued = item.seq
+    stream.waiting.push(item)
+  }
+
+  const pumpCallbacks = (stream: Stream) => {
+    if (stream.pump) return
+    while (streams.get(String(stream.id)) === stream) {
+      const item = stream.waiting[0]
+      if (!item) {
+        if (!stream.behind) return
+        stream.behind = false
+        askCallbacks(stream)
+        if (stream.waiting.length === 0) return
+        continue
+      }
+      if (!stream.bucket.take()) {
+        stream.pump = setTimeout(() => {
+          stream.pump = null
+          pumpCallbacks(stream)
+        }, stream.bucket.wait())
+        return
+      }
+      stream.waiting.shift()
+      if (item.seq !== null) stream.after = item.seq
+      // The event id is the message's own: OpenCode skips one it has already seen when a callback is sent again.
+      const messageID = item.entry.data.messageID
+      emit(stream, item.entry, item.entry.data, typeof messageID === "string" ? messageID : `${epoch}.${item.entry.seq}`)
+    }
+  }
+
+  /** The stored callbacks after the last one queued, into the stream's queue (the caller pumps). */
+  const askCallbacks = (stream: Stream) => {
+    const stored = options.openCallbacks?.(stream.queued)
+    if (!stored) return
+    if (stored.after < stream.queued) stream.after = stream.queued = stored.after
+    for (const data of stored.items) queueCallback(stream, callbackItem(data))
+  }
+
+  const callbackItem = (data: Record<string, unknown>): { seq: number | null; entry: Entry } => {
+    const { callback, name, messageID, method, size, receivedAt } = data
+    return {
+      seq: typeof data.seq === "number" ? data.seq : null,
+      entry: {
+        seq,
+        name: "callback.received",
+        data: { callback, ...(typeof name === "string" && name.length > 0 ? { name } : {}), messageID, method, size, receivedAt },
+        at: now(),
+        automation: false,
+      },
+    }
+  }
+
+  const closeStream = (key: string): boolean => {
+    const stream = streams.get(key)
+    if (!stream) return false
+    if (stream.pump) clearTimeout(stream.pump)
+    streams.delete(key)
+    syncHeartbeat()
+    options.onStreamsChanged?.(streams.size)
+    return true
+  }
+
+  const markGap = () => {
+    gapAt = seq
+    observed.clear()
+    for (const stream of streams.values()) if (stream.name !== "callback.received") stream.gap = true
   }
 
   const inScope = (project: string | boolean | undefined, directory: string | undefined) => scopeOf(project, options.directory, directory)
@@ -477,17 +607,43 @@ export function createEvents(options: EventsOptions): EventsServer {
 
   const publish = (name: EventName, data: Record<string, unknown>, at = now(), automation = false, directory?: string) => {
     seq++
-    const entry: Entry = { seq, name, data: gapPending ? { ...data, truncated: true } : data, at, automation, ...(directory !== undefined ? { directory } : {}) }
-    gapPending = false
+    const entry: Entry = { seq, name, data, at, automation, ...(directory !== undefined ? { directory } : {}) }
     buffer.push(entry)
     if (buffer.length > bufferSize) buffer.shift()
     for (const stream of streams.values()) if (matches(stream, entry)) deliver(stream, entry)
+  }
+
+  const observe = (sid: string) => {
+    observed.delete(sid)
+    if (observed.size >= TURN_CAP) observed.delete(observed.values().next().value as string)
+    observed.add(sid)
+  }
+
+  /**
+   * The start of this event's turn was not seen (the feed opened or was cut in the middle of it): asks OpenCode who started it, once
+   * per session, and only when a stream would get the event. A failure leaves things as they were: the event is delivered.
+   */
+  const learnTurn = async (item: Pending): Promise<void> => {
+    const sid = item.sessionID
+    if (!sid || !options.lookupTurn || item.marker?.start || observed.has(sid) || !IN_TURN.test(item.type)) return
+    const wanted = [...streams.values()].some(
+      (stream) => stream.name === "opencode.event" && stream.args.includeAutomationTurns !== true && typeMatches(String(stream.args.type), item.type) && (stream.args.sessionID === undefined || stream.args.sessionID === sid),
+    )
+    if (!wanted) return
+    observe(sid)
+    try {
+      const who = await options.lookupTurn(sid)
+      if (who) turns.set(sid, who)
+    } catch (caught) {
+      log(`turn of session ${sid} could not be checked: ${String((caught as Error)?.message ?? caught)}`)
+    }
   }
 
   /** Estado del turno de una sesión tras este evento; true si el turno lo inició una automation. */
   const applyTurn = (item: Pending): boolean => {
     const sid = item.sessionID
     if (!sid) return false
+    if (item.marker) observe(sid)
     if (item.marker?.end) {
       const wasAutomation = turns.get(sid) === "automation"
       turns.delete(sid)
@@ -521,10 +677,18 @@ export function createEvents(options: EventsOptions): EventsServer {
       await Promise.all(unknown.map(async (sid) => where.set(sid, await locate(sid))))
       // En orden: el estado del turno avanza aunque el evento no se entregue.
       const kept: Array<{ item: Pending; automation: boolean }> = []
+      const firsts = new Map<string, Pending>()
+      for (const item of batch) if (item.sessionID && (item.marker || IN_TURN.test(item.type)) && !firsts.has(item.sessionID)) firsts.set(item.sessionID, item)
+      await Promise.all(
+        [...firsts].map(async ([sid, item]) => {
+          if (item.needsLocation && (!where.get(sid) || where.get(sid)?.workspaceID)) return
+          await learnTurn(item)
+        }),
+      )
       for (const item of batch) {
+        const location = item.needsLocation ? where.get(item.sessionID as string) : undefined
         const automation = applyTurn(item)
         if (item.needsLocation) {
-          const location = where.get(item.sessionID as string)
           // Not located, or in a workspace: dropped. Another project: only for streams that ask for it (their scope decides at publish).
           if (!location || location.workspaceID) continue
           if (trimSlash(location.directory) !== trimSlash(options.directory) && !watchesOthers()) continue
@@ -582,7 +746,7 @@ export function createEvents(options: EventsOptions): EventsServer {
     }
     if (pending.length >= PENDING_CAP) {
       pending.shift()
-      gapPending = true
+      markGap()
     }
     pending.push({ ...item, key: `k${++keySeq}`, value, at: now(), truncated })
     schedule()
@@ -606,15 +770,32 @@ export function createEvents(options: EventsOptions): EventsServer {
       ...(checked.match ? { match: checked.match } : {}),
       bucket: new TokenBucket(now),
       dropped: 0,
-      cursor: seq,
+      gap: false,
+      after: 0,
+      queued: 0,
+      waiting: [],
+      behind: false,
+      pump: null,
     }
+    const cursor = typeof params.cursor === "string" ? params.cursor : null
     streams.set(String(id), stream)
     syncHeartbeat()
     // Antes de mirar el cursor: si el feed estaba parado, este alta lo reabre y marca el hueco.
     options.onStreamsChanged?.(streams.size)
 
-    const cursor = typeof params.cursor === "string" ? params.cursor : null
-    let truncated = gapPending
+    if (stream.name === "callback.received") {
+      // The daemon's store says what is unread after the cursor, from any run: nothing is missing, whatever opened first.
+      stream.after = stream.queued = callbackAfter(cursor)
+      askCallbacks(stream)
+      send({
+        method: "notifications/events/active",
+        params: { cursor: cursorOf(stream), heartbeatMs, _meta: { [SUBSCRIPTION_ID]: id } },
+      })
+      pumpCallbacks(stream)
+      return
+    }
+
+    let truncated = false
     let backlog: Entry[] = []
     if (cursor !== null) {
       // Cursor de otro arranque o ilegible: se sigue desde ahora, avisando del hueco.
@@ -623,7 +804,7 @@ export function createEvents(options: EventsOptions): EventsServer {
       if (from !== epoch || !Number.isInteger(after) || after < 0) truncated = true
       else {
         const oldest = buffer[0]?.seq ?? seq + 1
-        truncated = truncated || after < oldest - 1
+        truncated = after < oldest - 1 || after <= gapAt
         const maxAge = typeof params.maxAgeMs === "number" ? params.maxAgeMs : undefined
         backlog = buffer.filter((entry) => entry.seq > after && (maxAge === undefined || entry.at >= now() - maxAge))
       }
@@ -636,15 +817,15 @@ export function createEvents(options: EventsOptions): EventsServer {
       void sessions.resolve(wanted).then(
         (location) => {
           if (location !== null || streams.get(String(id)) !== stream) return
-          streams.delete(String(id))
-          syncHeartbeat()
-          options.onStreamsChanged?.(streams.size)
+          closeStream(String(id))
           error(id, INVALID_PARAMS, `session ${wanted} does not exist`)
         },
         () => undefined,
       )
     }
 
+    // The event that follows says it too: an automation sees the event's data, not this message.
+    stream.gap = truncated
     send({
       method: "notifications/events/active",
       params: {
@@ -661,10 +842,7 @@ export function createEvents(options: EventsOptions): EventsServer {
     if (typeof message.method === "string" && message.id === undefined) {
       if (message.method === "notifications/cancelled") {
         const params = isRecord(message.params) ? message.params : {}
-        if (streams.delete(String(params.requestId))) {
-          syncHeartbeat()
-          options.onStreamsChanged?.(streams.size)
-        }
+        closeStream(String(params.requestId))
       }
       return
     }
@@ -703,7 +881,7 @@ export function createEvents(options: EventsOptions): EventsServer {
     if (streams.size > 0 && !heartbeat) {
       heartbeat = setInterval(() => {
         for (const stream of streams.values())
-          send({ method: "notifications/events/heartbeat", params: { cursor: head(), _meta: { [SUBSCRIPTION_ID]: stream.id } } })
+          send({ method: "notifications/events/heartbeat", params: { cursor: cursorOf(stream), _meta: { [SUBSCRIPTION_ID]: stream.id } } })
       }, heartbeatMs)
       heartbeat.unref?.()
     } else if (streams.size === 0 && heartbeat) {
@@ -766,26 +944,26 @@ export function createEvents(options: EventsOptions): EventsServer {
     },
     ingestCallback: (data) => {
       if (!allowed.has("external")) return
-      const { callback, name, messageID, method, size, receivedAt } = data
-      publish("callback.received", {
-        callback,
-        ...(typeof name === "string" && name.length > 0 ? { name } : {}),
-        messageID,
-        method,
-        size,
-        receivedAt,
-      })
+      seq++
+      const item = callbackItem(data)
+      for (const stream of streams.values()) {
+        if (stream.name !== "callback.received") continue
+        queueCallback(stream, item)
+        pumpCallbacks(stream)
+      }
     },
-    markGap: () => {
-      gapPending = true
+    callbacksHead: (at) => {
+      for (const stream of streams.values()) if (stream.queued > at) stream.after = stream.queued = 0
     },
+    markGap,
     flush,
     close: () => {
       if (heartbeat) clearInterval(heartbeat)
       heartbeat = null
       if (timer) clearTimeout(timer)
+      for (const stream of streams.values()) if (stream.pump) clearTimeout(stream.pump)
       streams.clear()
     },
-    stats: () => ({ seq, streams: streams.size, pending: pending.length, unresolved }),
+    stats: () => ({ seq, streams: streams.size, callbackStreams: [...streams.values()].filter((stream) => stream.name === "callback.received").length, pending: pending.length, unresolved }),
   }
 }

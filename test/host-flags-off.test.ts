@@ -2,7 +2,7 @@
  * 2.4.42 host flags: with hostFlags.mode "off" apex reads and writes nothing; suggest asks before it writes; manage waits for idle.
  * Run: bun test/host-flags-off.test.ts   (fake context, no OpenCode)
  */
-import { Effect, Scope, Stream } from "effect"
+import { Effect, Scope, Stream, Exit, Queue } from "effect"
 
 const APEX = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
 const { register, anyBusy } = await import(`${APEX}/host-flags.ts`)
@@ -69,6 +69,39 @@ const say = (f: any, arg: string) => Effect.runPromise(f.command.execute({ promp
   check("manage: idle applies (automatic)", f.calls.includes("apply"), f.calls)
 }
 check("no session busy at rest", anyBusy() === false)
+{
+  // F3: a turn of more than 30 minutes with activity is still a working session.
+  const f = fake("manage")
+  const queue = await Effect.runPromise(Queue.unbounded<any>())
+  let types: string[] = []
+  f.ctx.event.subscribe = (options: any) => ((types = options.types), Stream.fromQueue(queue))
+  const scope = await Effect.runPromise(Scope.make())
+  await Effect.runPromise(register(f.ctx, { mode: "manage", modules: () => ({ plan: true, compaction: true, memory: true, credInject: true, swarm: true }), service: f.service }).pipe(Scope.provide(scope)))
+  const realNow = Date.now
+  let clock = realNow()
+  Date.now = () => clock
+  const emit = async (type: string, sessionID = "long") => {
+    if (types.includes(type)) await Effect.runPromise(Queue.offer(queue, { type, data: { sessionID } }))
+    await new Promise((r) => setTimeout(r, 15))
+  }
+  try {
+    await emit("session.execution.started")
+    for (let i = 0; i < 3; i++) {
+      clock += 20 * 60_000
+      await emit("session.step.started")
+    }
+    check("an hour of work with activity: still busy", anyBusy() === true)
+    clock += 31 * 60_000
+    check("31 minutes without any: its end was missed, not busy", anyBusy() === false)
+    await emit("session.execution.started")
+    await emit("session.execution.succeeded")
+    await emit("session.tool.success")
+    check("a late event after the end does not make it busy", anyBusy() === false)
+  } finally {
+    Date.now = realNow
+    await Effect.runPromise(Scope.close(scope, Exit.void))
+  }
+}
 
 console.log(failed === 0 ? "\nall host-flags off/mode checks passed" : `\n${failed} FAILED`)
 process.exit(failed === 0 ? 0 : 1)

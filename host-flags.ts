@@ -51,6 +51,7 @@ const SHOWN: Record<FlagLine["status"], string> = {
   unsupported: "not here",
   "not-proposed": "not proposed",
   "needs-other": "waits",
+  undone: "undone (yours)",
 }
 
 const plain = (text: unknown, max = 160) => String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max)
@@ -82,7 +83,7 @@ export function renderResult(result: ApplyResult & { left?: readonly string[] },
   return [
     `apex flags: ${verb === "apply" ? "written" : "undone"} in ${plain(result.file, 200)}: ${list}.${left}`,
     `Copy of the file before the change: ${plain(result.backup, 200)}. OpenCode reloads its config by itself.`,
-    verb === "apply" ? "To go back: /apex-flags undo." : "",
+    verb === "apply" ? "To go back: /apex-flags undo." : "Apex does not set them again by itself: /apex-flags apply does.",
   ].filter(Boolean).join("\n")
 }
 
@@ -92,7 +93,10 @@ function busyMap(): Map<string, number> {
   const holder = globalThis as Record<symbol, Map<string, number> | undefined>
   return (holder[BUSY] ??= new Map())
 }
-/** True while any session of this process works (events of every location). */
+/** Events of a session at work: they renew its mark, so a turn of hours still counts as busy. */
+const ALIVE = ["session.step.started", "session.step.ended", "session.tool.called", "session.tool.progress", "session.tool.success", "session.tool.failed"]
+
+/** True while any session of this process works (events of every location). One with no activity for 30 minutes does not count: its end was missed. */
 export function anyBusy(now = Date.now()): boolean {
   for (const [id, at] of busyMap()) {
     if (now - at > BUSY_STALE_MS) busyMap().delete(id)
@@ -145,13 +149,16 @@ export function register(ctx: Plugin.Context, input: HostFlagsRegisterInput): Ef
     if (mode === "off") return
 
     yield* ctx.event
-      .subscribe({ types: ["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.deleted"] } as never)
+      .subscribe({ types: ["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.deleted", ...ALIVE] } as never)
       .pipe(
         Stream.runForEach((event) =>
           Effect.sync(() => {
             const id = (event as { data?: { sessionID?: unknown } }).data?.sessionID
             if (typeof id !== "string") return
-            if ((event as { type: string }).type === "session.execution.started") busyMap().set(id, Date.now())
+            const type = (event as { type: string }).type
+            if (type === "session.execution.started") busyMap().set(id, Date.now())
+            // Only a mark that is there: a late event after the end must not make the session busy again.
+            else if (ALIVE.includes(type)) busyMap().has(id) && busyMap().set(id, Date.now())
             else busyMap().delete(id)
           }),
         ),

@@ -27,6 +27,8 @@ export const SESSION_CACHE_TTL_MS = 10 * 60 * 1000
 export interface SessionCache {
   /** Lugar de la sesión (null si no existe). Lanza si no se pudo consultar. */
   readonly resolve: (sessionID: string) => Promise<SessionLocation | null>
+  /** What is already known, without asking: undefined when it is not. */
+  readonly peek: (sessionID: string) => { readonly value: SessionLocation | null } | undefined
   readonly size: () => number
 }
 
@@ -62,6 +64,10 @@ export function createSessionCache(options: SessionCacheOptions): SessionCache {
       })()
       inflight.set(sessionID, query)
       return query
+    },
+    peek: (sessionID) => {
+      const hit = entries.get(sessionID)
+      return hit && now() - hit.at < ttlMs ? { value: hit.value } : undefined
     },
     size: () => entries.size,
   }

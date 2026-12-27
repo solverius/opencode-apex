@@ -20,11 +20,11 @@ With `modules.ui` on, the key is on the settings page (group **Permissions and s
 
 - `/apex-flags` (or `view`): a table with the flag, its value now, the recommended value, who set it (you, apex, the environment), what would happen and why.
 - `/apex-flags apply`: writes every pending change in one go.
-- `/apex-flags undo`: gives back exactly what apex wrote.
+- `/apex-flags undo`: gives back exactly what apex wrote. Those flags stay undone, in `manage` mode too, until you run `/apex-flags apply`. Flags apex had not written yet (a new OpenCode version brings some) are not covered: for none at all, set the mode to `suggest` or `off`.
 
 ## Rules
 
-- **Never over your own flags.** A flag you wrote stays, whatever its value; apex only reports the difference. Apex remembers what it wrote (value and a hash of the file after the write) in `<state>/opencode/apex-host-flags.json`. If you change one of those, it becomes yours. If you delete one, apex does not put it back.
+- **Never over your own flags.** A flag you wrote stays, whatever its value; apex only reports the difference. Apex remembers what it wrote (each flag and its value) in `<state>/opencode/apex-host-flags.json`. Several OpenCode processes may share that file: they take turns. If you change one of those, it becomes yours. If you delete one, apex does not put it back.
 - **`OPENCODE_FLAGS` wins.** A flag it names (`name`, `-name`, or `all` for flags that are not opt-in only) is not written.
 - **Only flags your OpenCode knows.** Each flag has the first release that has it and the last one that lists it (`core/host-flags-table.ts`). With an unknown OpenCode version nothing is written. The published config schema rejects unknown keys in `experimental`, so a wrong key could make the config invalid.
 - **Flags that are off in every release** unless named (`todo`, `idle_compaction`, `env_secrets`, `codemode_wait`) are not written as `false`: they are already off.
@@ -34,9 +34,9 @@ With `modules.ui` on, the key is on the settings page (group **Permissions and s
 
 ## The file
 
-Only the **global** user file, `opencode.json` or `opencode.jsonc` in OpenCode's config folder. A repository's files are never written. With both files, the one that already has an `experimental` block (the later one if both); else the last that exists; else a new `opencode.json`. A symlink is followed to the real file. A file that does not parse, or an `experimental` that is not an object, is left untouched and apex says so.
+Only the **global** user file, `opencode.json` or `opencode.jsonc` in OpenCode's config folder. A repository's files are never written. With both files, the one that already has an `experimental` block; if both have one, `opencode.jsonc`, because OpenCode reads that block alone and ignores the other file's (apex does the same: a flag that is only in the ignored block counts as not set). Without a block, the last that exists; else a new `opencode.json`. A symlink is followed to the real file. A file that does not parse, or an `experimental` that is not an object, is left untouched and apex says so.
 
-One write per batch, with the same care as the settings page: comments and layout kept, a copy next to the file (`opencode.json.apex.bak`), a lock, a check that the file did not change meanwhile, and a read-back. OpenCode reloads its config when the file changes; with nothing to write apex does not write, so there is no loop. An automatic write waits while any session of the process works.
+One write per batch, with the same care as the settings page: comments and layout kept, a copy next to the file (`opencode.json.apex.bak`), a lock, a check that the file did not change meanwhile, and a read-back. OpenCode reloads its config when the file changes; with nothing to write apex does not write, so there is no loop. An automatic write waits while any session of the process works; one that has shown no activity (no step, no tool) for 30 minutes no longer counts as working.
 
 A project file with its own `experimental` block can hide the one in the global file: OpenCode 2.6 reads the block of the last config file that has one, as a whole.
 

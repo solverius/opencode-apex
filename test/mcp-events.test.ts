@@ -14,7 +14,7 @@ const { sourceOfType, sourceOfPattern, normalizeSources, blockedMessage, DEFAULT
 const { createEvents, checkArgs, typeMatches, excludedFromGlob, isForProject, TokenBucket, EVENT_TYPES, INGESTED_TYPE, turnMarker, isAutomationMessage } =
   await import(`${APEX}/mcp/events-core.ts`)
 const { createIdleStreams, IDLE_GRACE_MS } = await import(`${APEX}/mcp/idle-streams.ts`)
-const { callbackCursor, callbackTarget } = await import(`${APEX}/mcp/feed.ts`)
+const { callbackTarget } = await import(`${APEX}/mcp/feed.ts`)
 const { createSessionCache, locationFromSessionBody, SESSION_CACHE_TTL_MS } = await import(`${APEX}/mcp/session-location.ts`)
 const { dropSecrets, capValue, idsOnly, redactEvents, STRING_CAP } = await import(`${APEX}/core/event-privacy.ts`)
 const { deprecated, resetDeprecations, EVENTS_DEPRECATION_KEY, EVENTS_DEPRECATION } = await import(`${APEX}/core/deprecation.ts`)
@@ -541,15 +541,11 @@ async function main() {
     h.events.close()
   }
   {
-    const cursor = callbackCursor()
-    check("cursor de callbacks vacío al empezar", cursor.after() === null)
-    cursor.observe({ seq: 41, callback: "cb1" })
-    cursor.observe({ callback: "sin-seq" })
+    // El punto de reanudación de los callbacks se prueba en test/bridge-replay.test.ts, con el almacén de verdad.
     const home = mkdtempSync(join(tmpdir(), "apex-idle-"))
     writeFileSync(join(home, "daemon.json"), JSON.stringify({ port: 4321, token: "t" }))
-    // Reinicio del bucle de callbacks: el cursor sigue y la URL pide desde 41.
-    const target = callbackTarget(home, DIR, cursor.after())
-    check("callbacks: el cursor sobrevive y reanuda desde 41", cursor.after() === 41 && target?.url.endsWith("&after=41"), target?.url)
+    const target = callbackTarget(home, DIR, 41)
+    check("callbacks: la URL pide desde 41", target?.url.endsWith("&after=41") === true, target?.url)
   }
 
   console.log("\n12b. Eventos de otros plugins (rpc.<plugin>.*) llegan a opencode.event, y siguen el filtro de proyecto y la redacción")

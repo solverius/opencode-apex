@@ -16,7 +16,8 @@ first call to a tool that needs it, and at plugin load only when it already hold
 
 - `modules.endpoints: false` removes the tools and the automations bridge, and the plugin no longer launches the daemon.
 - `modules.automations: false` keeps the tools but drops the `apex` MCP server ([AUTOMATIONS.md](AUTOMATIONS.md)).
-- `apex_daemon({action:"stop"})` stops a running daemon. The next tool call starts it again.
+- `apex_daemon({action:"stop"})` stops a running daemon. While a project with the automations bridge is open it starts
+  again by itself in about 10 seconds; otherwise the next tool call starts it.
 
 ## Example
 
@@ -114,7 +115,7 @@ daemon restart ends them.
 
 The daemon inherits OpenCode's environment. `HTTPS_PROXY`, `NO_PROXY` and `OPENTUNNEL_CA_CERT` apply (OpenTunnel does not
 support a SOCKS proxy). `OPENTUNNEL_API` points the daemon at a self-hosted OpenTunnel server. After changing any of these, run
-`apex_daemon({action:"stop"})`; the next tool call starts the daemon with the new values.
+`apex_daemon({action:"stop"})`; the daemon starts again with the new values (by itself, or on the next tool call).
 
 ### Security
 

@@ -52,7 +52,7 @@ check("ensureDaemon sin spawn y sin daemon → null (nada arranca)", notStarted 
 const endpointsSource = readFileSync(join(APEX, "endpoints.ts"), "utf8")
 check("el servidor apex es remoto al puente del daemon (core/bridge-link.ts) y el respaldo es local por stdio", endpointsSource.includes('type: "local" as const') && readFileSync(join(APEX, "core/bridge-link.ts"), "utf8").includes('type: "remote" as const'))
 check("al cargar no se fuerza el daemon por automations", !endpointsSource.includes("!input.automations"))
-check("sin sondeo del daemon por inactividad; la recarga de la config MCP solo la pide el vigilante del puente (cambio de puerto, respaldo)", !endpointsSource.includes("IDLE_PING_MS") && (endpointsSource.match(/mcp\.reload/g) ?? []).length === 1)
+check("sin sondeo del daemon por inactividad; la recarga de la config MCP solo la pide el vigilante del puente (cambio de puerto, respaldo)", !endpointsSource.includes("IDLE_PING_MS") && (endpointsSource.match(/mcp\.reload\(\)/g) ?? []).length === 1)
 
 // ===========================================================================
 console.log("\n## bibliotecario: formas de llamada en el prompt")

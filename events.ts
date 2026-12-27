@@ -143,7 +143,7 @@ function registerCallbackEndpointTool(
       editor.add({
         name: "apex_callback_endpoint",
         description:
-          "How external programs reach this OpenCode server: baseUrl, rpc URLs for this project (ingest delivers to subscriptions; wakes only prompt/resume ones, " +
+          "How external programs reach this OpenCode server: baseUrl, rpc URLs for this project (ingest publishes apex.event, which OpenCode automations react to; " +
           "agents, toolsRun runs tools), publicUrl/publicRpc for remote senders, auth (Basic; password location only, " +
           "never the value), curl examples. Call before writing any external script or loop. " + DEPRECATED_TOOL,
         input: { type: "object", properties: {}, additionalProperties: false },

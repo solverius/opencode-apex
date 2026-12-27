@@ -342,7 +342,7 @@ export function register(ctx: Plugin.Context, input: EndpointsInput): Effect.Eff
       name: "apex_daemon",
       description:
         "apex daemon (keeps tunnels and webhooks alive). status → tunnel state, kept entries, log path. " +
-        "stop → next apex tool call or plugin load restarts it.",
+        "stop → restarts by itself in about 10 s while an open project uses the automations bridge; else on the next apex tool call or plugin load.",
       properties: {
         action: { type: "string", enum: ["status", "stop"] },
       },
@@ -472,27 +472,43 @@ export function registerAutomationsBridge(
       register: link.register,
       processEntry: () => mcpEntry({ directory, home: paths.home, endpoint: endpoint(), sources: link.sources }),
       // A host without the MCP reload call cannot refresh the entry; the watch then just keeps the one it has.
-      reload: async () => void (await Effect.runPromise(mcp.reload())),
+      reload: hostHas(ctx, "mcp.reload") ? async () => void (await Effect.runPromise(mcp.reload())) : null,
       notify: link.notify,
       log: (text) => console.warn(`[apex.automations] ${text}`),
     })
-    // Only the very first run on a machine waits (for the daemon to write its key); every later load goes straight on.
-    yield* Effect.promise(() => bridge.start())
-
+    // Un `apex` puesto a mano en la config del usuario manda: el puente queda apagado, sin arrancar ni vigilar el daemon.
     let shadowed = false
+    const taken = (editor: { get(name: string): unknown }): boolean => {
+      const mine = editor.get(MCP_SERVER) !== undefined
+      if (mine && !shadowed) warn("MCP bridge off", `an MCP server named "${MCP_SERVER}" is already configured`)
+      shadowed = mine
+      return mine
+    }
+    // Only the very first run on a machine waits (for the daemon to write its key); every later load goes straight on. That wait
+    // starts the daemon, so whether the name is free is looked at before.
+    if (bridge.waits()) {
+      yield* mcp.transform((editor) => void taken(editor))
+      if (!shadowed) yield* Effect.promise(() => bridge.start())
+    }
+
+    // The watch runs only while the entry is apex's own; the person may add or remove theirs with the project open.
+    let stop: (() => void) | null = null
+    let closed = false
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        closed = true
+        stop?.()
+      }),
+    )
     yield* mcp.transform((editor) => {
-      // Un `apex` puesto a mano en la config del usuario manda.
-      if (editor.get(MCP_SERVER)) {
-        if (!shadowed) warn("MCP bridge off", `an MCP server named "${MCP_SERVER}" is already configured`)
-        shadowed = true
+      if (taken(editor)) {
+        stop?.()
+        stop = null
         return
       }
       editor.set(MCP_SERVER, bridge.entry() as never)
+      if (!closed) stop ??= bridge.watch()
     })
-    if (bridge.mode() === "daemon") {
-      const stop = bridge.watch()
-      yield* Effect.addFinalizer(() => Effect.sync(stop))
-    }
   })
 }
 

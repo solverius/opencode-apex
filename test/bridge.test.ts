@@ -131,6 +131,7 @@ function fakeCallbacks() {
       for (const listener of listeners.get(directory) ?? []) listener(meta)
       return meta
     },
+    seq: () => seq,
     subscribers: () => [...listeners.values()].reduce((total, set) => total + set.size, 0),
   }
 }

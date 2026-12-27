@@ -20,7 +20,7 @@ const SECTION_TITLES: Record<string, string> = {
   redact: "Redaction",
   cred: "Credential store",
   extras: "Extra MCP servers",
-  events: "Events, tools.run and subscriptions",
+  events: "Events and tools.run",
   advisor: "Permission advisor and learning",
   guard: "Guard",
   grants: "Remembered permissions",

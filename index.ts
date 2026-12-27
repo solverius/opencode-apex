@@ -8,7 +8,7 @@
  * - extras: injects MCP servers into OpenCode's config (ast-grep-edit-mcp, any other)
  * - agentRequest: (opt-in) sends agents.<name>.request headers/body, which OpenCode 2.x ignores
  * - swarm: (on by default) build as orchestrator plus specialist subagents, each with its model tier
- * - events: RPC event ingestion (callbacks/webhooks), subscriptions, delivery, tools.run
+ * - events: RPC event ingestion (callbacks/webhooks), published for automations, and tools.run
  * - advisor: allow/deny permission decisions via a dedicated agent + side session
  * - guard: meta-permissions per agent/tool/path (on by default, enforce mode)
  * - browser: (deprecated, off by default; OpenCode's browse replaces it) browser.* tools

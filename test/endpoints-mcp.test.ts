@@ -4,7 +4,7 @@
  * puesta a mano manda, y sin recarga ni sondeo del daemon. Con un ctx falso: no toca OpenCode.
  */
 
-import { readFileSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
 import { Effect } from "effect"
 
 const APEX = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
@@ -131,7 +131,33 @@ async function main() {
     check("sin ctx.mcp.transform: nada, sin fallo", editor.get("apex") === undefined)
   }
   {
+    // P9: with the person's own `apex` server the daemon is neither started nor watched, also on a machine where it never ran.
+    const home = mkdtempSync(join(tmpdir(), "apex-own-"))
+    const before = process.env.APEX_DAEMON_HOME
+    process.env.APEX_DAEMON_HOME = home
+    try {
+      let starts = 0
+      const counted = { ...link("daemon"), ensure: async () => (starts++, null) }
+      const mine = fakeCtx({})
+      mine.editor.set("apex", { type: "remote", url: "http://mine" })
+      await Effect.runPromise(Effect.scoped(Effect.andThen(registerAutomationsBridge(mine.ctx, endpoint, counted) as never, Effect.sleep("30 millis"))) as never)
+      check("con una entrada apex del usuario no se arranca ni se vigila el daemon (primera vez en la máquina)", starts === 0 && (mine.editor.get("apex") as { url?: string }).url === "http://mine", starts)
+      writeFileSync(join(home, "mcp.json"), JSON.stringify({ port: 4711, token: "t".repeat(40) }))
+      writeFileSync(join(home, "bridge.json"), JSON.stringify({ key: "q".repeat(64) }))
+      await Effect.runPromise(Effect.scoped(Effect.andThen(registerAutomationsBridge(mine.ctx, endpoint, counted) as never, Effect.sleep("30 millis"))) as never)
+      check("ni en las cargas siguientes", starts === 0, starts)
+      const free = fakeCtx({})
+      await Effect.runPromise(Effect.scoped(Effect.andThen(registerAutomationsBridge(free.ctx, endpoint, counted) as never, Effect.sleep("30 millis"))) as never)
+      check("sin ella, entrada remota y vigilancia", (free.editor.get("apex") as { type?: string })?.type === "remote" && starts >= 1, starts)
+    } finally {
+      if (before === undefined) delete process.env.APEX_DAEMON_HOME
+      else process.env.APEX_DAEMON_HOME = before
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+  {
     const source = readFileSync(`${APEX}/endpoints.ts`, "utf8")
+    check("apex_daemon stop dice que el puente lo relanza (P8)", /stop → restarts by itself in about 10 s while an open project uses the automations bridge/.test(source))
     check("la entrada remota sale de core/bridge-link.ts, no de endpoints.ts", !source.includes('type: "remote"'))
     check("sin el servidor de OpenCode de otro proyecto en el entorno del respaldo", !JSON.stringify(mcpEntry({ directory: "/p", home: "/h", endpoint: endpointEnv(null), sources: ["opencode"] })).includes("/proj/b"))
     check("el respaldo lleva events.sources en el entorno", mcpEntry({ directory: "/p", home: "/h", endpoint: endpointEnv(null) as never, sources: ["opencode", "plugins"] }).environment.APEX_EVENT_SOURCES === "opencode,plugins")

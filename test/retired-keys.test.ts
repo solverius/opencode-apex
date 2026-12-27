@@ -4,9 +4,10 @@
  * is marked on the page; the page's tables agree with the loader's.
  * Run: bun test/retired-keys.test.ts
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { parse } from "jsonc-parser"
 import { loadApexConfig, OLD_CONFIG_KEYS, resetSensitiveConfigWarnings, RETIRED_CONFIG_KEYS } from "../core/config.js"
 import { settingsSchemaEntries } from "../core/settings-schema.js"
 import { isRetired, OLD_KEYS, RETIRED } from "../gui/settings-layout.js"
@@ -86,6 +87,22 @@ console.log("the page")
   const set = (path: string) => ({ ...rows.find((row) => row.path === path)!, value: "x", origin: "opencode.json (global)" })
   const retired = (path: string) => overviewOf([set(path)], undefined, undefined, "en").warnings.some((item) => item.id === "retired")
   check("the overview warns about a retired key, not about an old name", retired("plan.minSteps") && !retired("voice.call.brain.model"))
+}
+
+console.log("published texts")
+{
+  // The template the README tells people to copy must not teach a key or a tool that does nothing any more.
+  const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8")
+  const template = parse(read("opencode-apex.jsonc"), [], { allowTrailingComma: true }) as Record<string, unknown>
+  const at = (path: string) => path.split(".").reduce<any>((node, key) => node?.[key], template)
+  // modules.browser is deprecated, not dead: the template shows it off.
+  const dead = RETIRED_CONFIG_KEYS.filter((path) => path !== "modules.browser" && at(path) !== undefined)
+  check("opencode-apex.jsonc sets no retired key", Object.keys(template).length > 5 && dead.length === 0, dead)
+  const gone = /subscription|deliverAs|apex_(un)?subscribe|events\.routing/i
+  check("nor explains event subscriptions, not even in a comment", !gone.test(read("opencode-apex.jsonc")))
+  const tool = /name: "apex_callback_endpoint",[\s\S]*?DEPRECATED_TOOL/.exec(read("events.ts"))?.[0] ?? ""
+  check("the description of apex_callback_endpoint does not either", tool.length > 0 && !gone.test(tool), tool)
+  check("package.json does not announce a dictation apex no longer has", !(JSON.parse(read("package.json")).keywords as string[]).includes("dictation"))
 }
 
 rmSync(root, { recursive: true, force: true })
