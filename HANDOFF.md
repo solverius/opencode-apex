@@ -58,15 +58,14 @@ import ledgers written without the wiki lock, no status/back, no single default 
 
 ## Remaining, in order (done = criterion)
 
-1. **Full gate green.** A suite-by-suite runner was in progress; results of the last run are not recorded here. Re-run: `npm run build &&
-   npm run typecheck && npm run typecheck:client`, then every suite of `package.json` `test:suites` plus `scripts/test-workbench.sh`
-   suites, each `timeout 300 bun test/<name>.test.ts`, up to 3 attempts, with `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and
-   `TMPDIR` in a throwaway folder. Done = every suite passes or fails identically on `a45dbe9` (list which).
-2. `npm run check:install` (packs and installs; needs network). Done = passes.
-3. Re-run `memory-move-procs` and `memory-move-crash` 5 times for flakiness.
-4. Report numbers at 20000 entities: `APEX_SCALE_ENTRIES=20000 bun test/memory-move-scale.test.ts` (5000: dry run 76 ms, move 351 ms,
-   143 ms with the writers' lock held).
-5. Remove this file; final commits in the repo style (no `wip:`).
+Gate state at the last commit: build, typecheck, typecheck:client, check:install, load smoke: OK. Suites (3 attempts each): all pass
+except `helper-dir` (environmental, see below), `wb-embed` (hangs 3 times, zod/Bun hang, not touched by this work) and
+`wb-voice-stream` (timing-based playhead check, voice area, not touched). `settings-layout` failed once on a help text that was too
+long and was fixed afterwards (49 pass). `memory-move-procs` and `memory-move-crash` passed 3 more times; 20000 entities: dry run
+243 ms, move 1204 ms with 507 ms under the writers' lock.
+
+1. Re-run `wb-embed` and `wb-voice-stream` on `a45dbe9` to confirm they fail the same way there (not done).
+2. Remove this file before merging.
 
 ## How to run here
 
