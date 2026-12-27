@@ -292,7 +292,7 @@ const DESCRIPTIONS: Record<string, string> = {
   "voice.call.brain.model": "Old name (before 2.4.42) of Butler model, still read when that one is empty.",
   "voice.call.tools.delegate": "Gives the voice model the delegate function that passes your request on. Off: a voice that only talks and uses its own tools. OpenAI Realtime only.",
   "voice.call.tools.opencode": "OpenCode tools the voice may run, by name. Only those its agent allows outright, with that agent's permissions; nothing that asks is approved by voice.",
-  "voice.call.permissionReading": "How the voice reads a permission: brief (what it does, to what, in which session), full (also the command, shortened), or notice (only that it is on screen, and its danger).",
+  "voice.call.permissionReading": "How the voice reads a permission: brief (what it does, to what, in which session), full (and the command, shortened) or notice (only that there is one, and its danger).",
   "voice.call.resumeAfterNoise": "A noise or a short uh-huh cuts the voice off. If no useful words follow, it goes on by itself from the sentence that was cut.",
   "voice.call.recentChat": "Whoever receives a request (the butler, or the session) also sees the recent talk of the call as unchecked context, secrets hidden. Off: only the request.",
   "voice.call.forcedOnScreen": "Permissions a guard rule forces to ask can be answered by voice like any other, after the voice reads what will run. On: those stay for the screen only.",
