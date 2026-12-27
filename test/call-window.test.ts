@@ -97,7 +97,7 @@ function world(over: { hidden?: string[]; noCurrent?: boolean; servers?: FakeSer
       const key = options?.server ?? current
       const s = servers.find((x) => x.key === key) ?? (over.hidden?.includes(key ?? "") ? { apex: true } : undefined)
       if (!s || !s.apex) return { ok: false, status: 404, text: "" }
-      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", ...(s && "id" in s && s.id ? { server: s.id } : {}), ...(s && "host" in s && s.host ? { host: s.host } : {}), desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, crossServer: over.crossServer?.[key ?? ""] !== false } } }
+      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", ...(s && "id" in s && s.id ? { server: s.id } : {}), ...(s && "host" in s && s.host ? { host: s.host } : {}), desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, ...(over.crossServer?.[key ?? ""] !== undefined ? { crossServer: over.crossServer[key ?? ""] } : {}) } } }
       if (method === "call.remote.start") return { ok: true, status: 200, text: "", json: { output: over.remote ?? { error: "stop here", code: "off" } } }
       if (method === "call.state" && over.state) return { ok: true, status: 200, text: "", json: { output: over.state() } }
       return { ok: true, status: 200, text: "", json: { output: { ok: true } } }
@@ -325,6 +325,27 @@ console.log("other servers, when this computer says no")
   presser(w)()
   await until(() => w.rpcs.some((r) => r.method === "call.remote.start"))
   check("voice.call.crossServer off in the local apex counts for every server", (w.rpcs.find((r) => r.method === "call.remote.start")!.input as { sessionID?: string }).sessionID === undefined, w.rpcs.find((r) => r.method === "call.remote.start"))
+}
+
+console.log("other servers, with nothing written")
+{
+  // The butler picked in the menu, over a session of another server.
+  const callTo = async (name: string, screen: string, crossServer?: Record<string, boolean>) => {
+    const w = world({ remote: HELPER, route: { kind: "session", server: screen, sessionId: "ses_1", directory: "/d" }, current: screen, ...(crossServer ? { crossServer } : {}) })
+    await until(() => w.icon() !== null)
+    ;((w.icon()!.children as Node[])[1]!.props.onPress as () => void)()
+    ;(find(w.draw(), (n) => n.kind === "button").find((b) => String(b.props.text).includes(name))!.props.onPress as () => void)()
+    await until(() => w.rpcs.some((r) => r.method === "call.remote.start"))
+    return w.rpcs.find((r) => r.method === "call.remote.start")!.input as { sessionID?: string; crossServer?: boolean }
+  }
+  const mine = await callTo("Mi PC", "http://workshop:4096")
+  check("the butler of this computer gets the session of the other server, and is told it may reach them", mine.sessionID === "ses_1" && mine.crossServer === true, mine)
+  const theirs = await callTo("workshop", "local")
+  check("the butler of another server does not, and is told so", theirs.sessionID === undefined && theirs.crossServer === false, theirs)
+  const insists = await callTo("workshop", "local", { "http://workshop:4096": true })
+  check("not even when its own server says yes", insists.sessionID === undefined && insists.crossServer === false, insists)
+  const allowed = await callTo("workshop", "local", { local: true })
+  check("with true in the local apex it does", allowed.sessionID === "ses_1" && allowed.crossServer === true, allowed)
 }
 
 console.log(`\n${passed} ✓ · ${failed} ✗`)

@@ -740,11 +740,11 @@ export function fieldKindOf(row: SettingRow, scope: SettingsScope): FieldKind {
   if (readOnlyOf(row, scope).readOnly) return "readonly"
   if (isKeyedSecret(row)) return "keyed"
   if (row.secret) return "secret"
-  if (row.type === "boolean") return "switch"
   if (row.type === "enum" || UNION_CHOICES[row.path]) return "select"
+  if (row.type === "boolean") return "switch"
   if (row.type === "number") return "number"
   if (CHAT_MODEL_KEYS.has(row.path)) return "model"
-  if (VOICE_MODEL_KEYS[row.path]) return "voice-model"
+  if (VOICE_MODEL_KEYS.has(row.path)) return "voice-model"
   if (JSON_KEYS.has(row.path) || row.type === "record") return "json"
   if (row.type === "array") return "list"
   if (LONG_TEXT_KEYS.has(row.path)) return "long"
@@ -767,6 +767,7 @@ export function valueText(row: Pick<SettingRow, "path" | "type" | "value" | "def
   if (row.secret) return secretSummary(row.value, locale)
   const value = row.value ?? row.default
   if (typeof value === "boolean") return word(locale, value ? "on" : "off")
+  if (row.type === "boolean") return word(locale, "notSet")
   const text = draftOf(row)
   if (text === "") return word(locale, "empty")
   const unit = row.type === "number" ? unitText(row.path, locale) : ""

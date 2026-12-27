@@ -4,7 +4,7 @@
  * menu for another butler or "this session", and the exact greeting in the interface language. Pure.
  * Run: bun test/call-target.test.ts
  */
-import { callingLine, chooseTarget, confirmLine, greetingLine, menuItems, noticeLine, refusalLine, speakable, type Destination, type ServerView, type TargetInput } from "../gui/call-target-model"
+import { callingLine, chooseTarget, confirmLine, greetingLine, mayCross, menuItems, noticeLine, refusalLine, speakable, type Destination, type ServerView, type TargetInput } from "../gui/call-target-model"
 
 let passed = 0
 let failed = 0
@@ -21,7 +21,7 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const local: ServerView = { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true }
 const workshop: ServerView = { key: "http://workshop:4096", name: "workshop", state: "ready", isLocal: false, apex: true }
 const bare: ServerView = { key: "http://bare:4096", name: "bare", state: "ready", isLocal: false, apex: false }
-const base = (over: Partial<TargetInput> = {}): TargetInput => ({ route: { kind: "session", server: workshop.key, sessionId: "ses_1", directory: "/w" }, current: workshop.key, servers: [local, workshop, bare], mode: "butler", crossServer: true, ...over })
+const base = (over: Partial<TargetInput> = {}): TargetInput => ({ route: { kind: "session", server: workshop.key, sessionId: "ses_1", directory: "/w" }, current: workshop.key, servers: [local, workshop, bare], mode: "butler", crossServer: () => true, ...over })
 const dest = (t: ReturnType<typeof chooseTarget>): Destination => {
   if (!t.ok) throw new Error(`refused: ${t.reason}`)
   return t
@@ -59,8 +59,19 @@ console.log("a server without apex")
   check("session mode still works: the helper decides, the settings come from the local apex", s.mode === "session" && s.decider === "helper" && s.host === local.key && s.notice === "no-apex-session" && s.origin?.server === bare.key, s)
   const nowhere = chooseTarget(base({ servers: [{ ...local, apex: false }, bare], route: { kind: "session", server: bare.key, sessionId: "x" }, current: bare.key }))
   check("without apex on the local one either there is nobody to talk to", !nowhere.ok && nowhere.reason === "no-apex")
-  const cross = dest(chooseTarget(base({ route: { kind: "session", server: bare.key, sessionId: "ses_2" }, current: bare.key, crossServer: false })))
+  const cross = dest(chooseTarget(base({ route: { kind: "session", server: bare.key, sessionId: "ses_2" }, current: bare.key, crossServer: () => false })))
   check("with crossServer off the butler does not get the session of another server", cross.origin === undefined && cross.notice === "no-apex", cross)
+}
+
+console.log("who may reach the other servers (voice.call.crossServer)")
+{
+  const may = (host: string, settings: Record<string, boolean | undefined>) => mayCross(host, (server) => settings[server])
+  check("not written: the butler of the app's own server, and no other", may("local", {}) && !may(workshop.key, {}))
+  check("another server saying yes does not count: this computer decides", !may(workshop.key, { [workshop.key]: true }) && !may(workshop.key, { local: false, [workshop.key]: true }))
+  check("true in the local apex: every butler, but one whose server says no", may("local", { local: true }) && may(workshop.key, { local: true }) && !may(workshop.key, { local: true, [workshop.key]: false }))
+  check("false: none", !may("local", { local: false }) && !may(workshop.key, { local: false }))
+  const pick = (server: string, settings: Record<string, boolean | undefined>) => dest(chooseTarget(base({ choice: { kind: "butler", server }, route: { kind: "session", server: server === "local" ? workshop.key : "local", sessionId: "ses_1" }, crossServer: (host) => may(host, settings) })))
+  check("the setting looked at is that of the butler called, not of the screen", pick("local", {}).origin?.server === workshop.key && pick(workshop.key, {}).origin === undefined && pick(workshop.key, {}).notice === "no-cross")
 }
 
 console.log("a server that is down")
@@ -81,7 +92,7 @@ console.log("the menu")
   check("no session on screen: no 'this session' entry", menuItems({ route: { kind: "home" }, servers: [local] }).every((i) => i.id !== "session"))
   const other = dest(chooseTarget(base({ choice: { kind: "butler", server: local.key } })))
   check("another butler: that server's, keeping the session on screen as origin (across servers)", other.host === local.key && other.mode === "butler" && other.origin?.server === workshop.key, other)
-  const noCross = dest(chooseTarget(base({ choice: { kind: "butler", server: local.key }, crossServer: false })))
+  const noCross = dest(chooseTarget(base({ choice: { kind: "butler", server: local.key }, crossServer: () => false })))
   check("across servers with crossServer off: no origin", noCross.origin === undefined && noCross.notice === "no-cross")
   const sess = dest(chooseTarget(base({ choice: { kind: "session" }, mode: "butler" })))
   check('"this session" forces mode session for this call', sess.mode === "session" && sess.origin?.sessionId === "ses_1")

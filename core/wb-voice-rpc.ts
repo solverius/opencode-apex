@@ -19,7 +19,7 @@
  *   - voice.streamState: `{ readID, played?, end? }` → `{ state, part, frac, started, contacted, resume: { part, offset }, error?, code? }`: where
  *     the sound is, and where the part-by-part path (voice.part) goes on if the stream stopped (`played`: the player heard all it got; `end`: the stream ends, the read stays).
  *   - voice.stop: `{ readID }` frees a read and aborts its requests. A read also expires after READ_TTL_MS.
- *   - voice.models: the speech and transcription models OpenCode lists (the second kind is for hexTuning.transcriber), `{ models: [{ ref: "providerID/modelID", name, kind }] }`.
+ *   - voice.models: the speech models OpenCode lists, `{ models: [{ ref: "providerID/modelID", name, kind }] }`.
  */
 
 import { randomUUID } from "node:crypto"
@@ -582,7 +582,7 @@ export function createVoiceHandlers(deps: VoiceDeps): WbHandlers {
       }
     },
     "voice.stop": async (input: VoiceStopInput) => stop(state, input),
-    // The voice models OpenCode lists, for choosing voice.tts.model (and hexTuning.transcriber). Not gated by voice.enabled: the list is
+    // The voice models OpenCode lists, for choosing voice.tts.model. Not gated by voice.enabled: the list is
     // what the person sets up before turning voice on. `{ models: [{ ref, name, kind }] }`, or `{ error, code }`.
     "voice.models": async (input: { directory?: string } | undefined) => {
       const listed = await deps.speech(typeof input?.directory === "string" ? input.directory : "").models().catch(() => null)
@@ -651,7 +651,7 @@ function livePort(directory: string): SpeechPort {
       return streamed(SPEECH_PATH, body, signal)
     },
     async models() {
-      const reply = await json("GET", "/api/model?types=speech&types=transcription")
+      const reply = await json("GET", "/api/model?types=speech")
       return reply && reply.status < 300 ? reply.body : null
     },
   }

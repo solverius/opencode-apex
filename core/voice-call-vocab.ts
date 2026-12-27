@@ -1,18 +1,18 @@
 /**
  * The cold vocabulary of a call (2.4.42), found by code with no model: the terms of the session and its project (mode session) or of the
  * recent projects and sessions (mode butler): project and remote names, dependencies, branches, file names, identifiers and rare words of
- * the conversation. Reuses core/hex-known.ts (the Hex tuner's known terms). Ranked by closeness and rarity, capped (core/voice/vocab.ts),
+ * the conversation. Reuses core/voice/known-terms.ts. Ranked by closeness and rarity, capped (core/voice/vocab.ts),
  * and every term passes `safeTerm`: no secret, token, path, email, phone or address, and the redaction engine has the last word.
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { basename, join } from "node:path"
-import { knownTerms } from "./hex-known.js"
 import { helpersDirectory } from "./helper-dir.js"
 import { serverJson } from "./ui-server.js"
 import { projectLines } from "./voice-call-butler.js"
 import { messagesOf } from "./voice/call.js"
 import { recentOf } from "./voice/butler.js"
+import { knownTerms } from "./voice/known-terms.js"
 import { rankTerms, safeTerm, termsInText, VOCAB_MAX, type Candidate } from "./voice/vocab.js"
 
 /** Names every project has, tools everybody uses: not what a person would say to be understood. Only for the cold list. */

@@ -160,7 +160,6 @@ Sensitive paths (`SENSITIVE_CONFIG_PATHS` in `core/config.ts`; a path covers its
 | `modules.guard`, `guard` | turns the guard off or changes its allow, deny and ask rules |
 | `modules.advisor`, `advisor` | turns the permission advisor off or changes its decisions and auto-apply |
 | `modules.tempAccess` | turns off the temp-directory rule |
-| `modules.hexTuning`, `hexTuning` | your dictations are private: the module reads them, sends the text of doubtful phrases to `hexTuning.model` and short clips to the model in `hexTuning.transcriber` (see [HEX.md](HEX.md)) |
 | `modules.endpoints`, `modules.automations` | exposes tunnels, webhooks and event automations |
 | `modules.events`, `events.server` | exposes the event and callback endpoint and its public URL |
 | `events.tools` | lets external callers run OpenCode tools (RPC `tools.run`) |
@@ -200,7 +199,7 @@ Each module has exactly one switch, under `modules`. There is no `<module>.enabl
 ```
 
 On when you write nothing: `redact`, `cred`, `extras`, `swarm`, `plan`, `events`, `advisor`, `guard`,
-`tempAccess`, `endpoints`, `automations`. Off: `agentRequest`, `ui`, `idleCompact`, `memorySync`, `hexTuning`, `browser`. The first table of
+`tempAccess`, `endpoints`, `automations`. Off: `agentRequest`, `ui`, `idleCompact`, `memorySync`, `browser`. The first table of
 [All settings](#all-settings) lists them. What each does, and what it needs, is in the README's table of modules.
 
 - `extras` adds nothing unless a preset is on or `extras.mcp` has entries ([EXTRAS.md](EXTRAS.md)).
@@ -210,7 +209,7 @@ On when you write nothing: `redact`, `cred`, `extras`, `swarm`, `plan`, `events`
 - `guard` runs in `enforce` mode: with no rules of yours only the built-in advisor and librarian rules act. `guard.mode: "report"` only records each decision.
 - `endpoints` starts its daemon only when an `apex_webhook` or `apex_tunnel` tool is used ([ENDPOINTS.md](ENDPOINTS.md)).
 - `automations` needs `events` and `endpoints`: it adds the MCP server `apex` whose `apex.event` triggers OpenCode automations ([EVENTS.md](EVENTS.md)).
-- `memorySync` needs `memorySync.repo` ([MEMORY-SYNC.md](MEMORY-SYNC.md)); `hexTuning` needs `hexTuning.transcriber` ([HEX.md](HEX.md)); both are global-only.
+- `memorySync` needs `memorySync.repo` ([MEMORY-SYNC.md](MEMORY-SYNC.md)); it is global-only.
 - `browser` is deprecated: use OpenCode's own `browse` ([BROWSER.md](BROWSER.md)).
 
 Remembered permissions (`grants`) are a block of their own, not a module: see [GRANTS.md](GRANTS.md). The swarm's options, including quota and fallback providers, safe defaults, the compaction agent and fan-out, are in [SWARM.md](SWARM.md).
@@ -656,7 +655,7 @@ The call needs `voice.enabled` and `workbench.enabled` (guide: [WORKBENCH.md](WO
 | `voice.call.desktop.credential` | **Global config only.** `temporary` (default) or `any`. What of the voice server's key the app may get: `temporary` only a short-lived key the voice server mints, so a call from another machine fails when it cannot (and always works on the server's own machine); `any` the key itself. |
 | `voice.call.confirm` | **Global config only.** Off by default. Ask "Call the butler of X?" before a call starts. |
 | `voice.call.greeting` | On by default. A moment after the call connects the voice says who answers (*Aló, mayordomo de X, dime*), in the language of the interface; nothing if you speak first. |
-| `voice.call.crossServer` | **Global config only.** On by default. The butler reaches the sessions of the app's other servers, always naming the server; their own permissions apply and a spoken yes never answers them. Off: it only sees its own server. |
+| `voice.call.crossServer` | **Global config only.** Which butler reaches the sessions of the app's other servers, always naming the server; their own permissions apply and a spoken yes never answers them. Not written: only the butler of your own local server. `true` in your local apex: the butler of any server you call. `false`: none. In another server's config only `false` counts, for its own butler. |
 | `voice.call.session` | **Global config only.** An object of free parameters of the voice server's session (`speed`, `reasoning`, `audio.input.noise_reduction`, `max_output_tokens`…), merged into `session.update` as they are. Apex's own always win: `type`, `model`, `instructions`, `tools`, `tool_choice` and every audio `format` cannot be set from here (apex says so once in the daemon's log). A server that refuses the session gets it again without these parameters, with a note in the log. Realtime only. |
 | `voice.call.vocabulary.terms` | **Global config only.** Your own list of words (names, terms) the voice should hear right. See [the vocabulary](WORKBENCH.md#vocabulary-of-a-call). |
 | `voice.call.vocabulary.auto` | **Global config only.** Off by default. On: terms of the open project and sessions (found by code, no model) and the pairs the butler or the session corrects are added. The measurement did not show a clear gain, which is why it is off: [the numbers](WORKBENCH.md#vocabulary-of-a-call). |
@@ -775,7 +774,7 @@ apex has no speech engine of its own, and since 2.4.42 it does not dictate eithe
 
 | Retired | Write instead |
 | --- | --- |
-| `voice.stt.*` (`engine`, `credential`, `model`, `lang`, `prompt`) and `voice.maxSeconds` (dictation, 2.4.42) | nothing: dictate with Hex ([HEX.md](HEX.md)) |
+| `voice.stt.*` (`engine`, `credential`, `model`, `lang`, `prompt`) and `voice.maxSeconds` (dictation, 2.4.42) | nothing: dictate with Hex |
 | `voice.tts.engine` (`system`, `openai`, `piper`, `model`, `none`), `voice.tts.fallback`, `voice.tts.openai.*`, `voice.tts.piper.*`, `voice.tts.rate`, `voice.tts.credential` | `voice.tts.model`, e.g. `"openai/gpt-4o-mini-tts"`; no system voice, no fallback |
 | `voice.tts.spanglish`, `voice.tts.respell` | nothing: pronunciation is the speech server's job, apex sends the plain cleaned text |
 
@@ -869,6 +868,9 @@ A **retired** key does nothing. It is still accepted, so an old config loads as 
 | `extras.credentialUse.*`, except `environment` | apex keeps the credential file itself |
 | `events.enabled`, `events.listener`, `events.subscriptions`, `events.routing` | [AUTOMATIONS.md](AUTOMATIONS.md) replaces them |
 | `voice.stt.*`, `voice.maxSeconds`, the old `voice.tts.*` engines | see [Retired voice keys](#retired-voice-keys) |
+| `modules.hexTuning`, `hexTuning.*` | apex no longer tunes the Hex dictation app (2.4.42); see below |
+
+If you used Hex tuning: the words Hex learned stay in Hex, and you change them there. What apex kept (figures, texts of dictations, copies of the word list) is still in `~/.local/state/opencode/apex/hex-tuning` (`$XDG_STATE_HOME/opencode/apex/hex-tuning` when that is set). Nothing reads it and you can delete it. If a `restore.json` is there, apex stopped in the middle of a change: that file holds Hex's word list from before. Old Hex proposals no longer show in the Proposals tab.
 
 An **old** key repeats another one and still works while the new one is not written. The settings page marks it.
 
@@ -884,7 +886,7 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 
 <!-- all-settings:start (generated by scripts/docs-config.ts: do not edit by hand) -->
 
-320 settings. **Global** in the last column means the key counts only from your global config or your personal project file, never from a repository (see [Sensitive keys](#sensitive-keys-global-sources-only)). "unset" means no value: apex decides at run time, as the help says. Module switches show whether the module is on when you write nothing. Four keys have a second default while `swarm.safeDefaults` is on (it is, unless you turn it off): the table shows both.
+310 settings. **Global** in the last column means the key counts only from your global config or your personal project file, never from a repository (see [Sensitive keys](#sensitive-keys-global-sources-only)). "unset" means no value: apex decides at run time, as the help says. Module switches show whether the module is on when you write nothing. Four keys have a second default while `swarm.safeDefaults` is on (it is, unless you turn it off): the table shows both.
 
 ### Autonomy (one level for all) (`autonomy`)
 
@@ -1130,17 +1132,7 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 
 | Key | Default | Values | Scope | What it does |
 | --- | --- | --- | --- | --- |
-| `hexTuning.mode` | `"supervised"` | `supervised`, `unsupervised` | Global | supervised: each change waits for your approval in Proposals. unsupervised: applies what passes every check and undoes it if your figures drop. |
-| `hexTuning.transcriber` | empty | string | Global | Model (providerID/modelID) that listens again to your Hex dictations. Your clips go only to it. Empty: Hex tuning does nothing. |
-| `hexTuning.filter` | `"doubtful"` | `doubtful`, `all` | Global | doubtful: a filter on this computer reads each dictation and only the doubtful ones go to the transcription model. all: every short dictation goes, as before 2.4.42. |
-| `hexTuning.filterModel` | `true` | boolean | Global | The apex-hex agent reads the text of doubtful phrases (secrets hidden, never audio) to save audio. Off: no phrase goes to it; the local filter decides alone. |
-| `hexTuning.samplePercent` | `5` | 0…100 | Global | Percent of the dictations that look right sent anyway, chosen at random, to find mistakes that make sense and to measure the filter. 0: none. |
-| `hexTuning.model` | `"tier:fast"` | union | Global | Model of the hidden apex-hex agent. It sees word pairs, counts and, with filterModel on, doubtful phrases; never audio: provider/model, tier:fast or a list. |
-| `hexTuning.minFailures` | `3` | 2…50 | Global | A term is learned only after Hex got it wrong in this many different recordings. |
-| `hexTuning.maxAudioMinutesPerHour` | `20` | 1…600 | Global | Most minutes of audio sent to the transcription model in an hour. At the limit the work waits. |
-| `hexTuning.maxAudioMinutesPerDay` | `120` | 1…5000 | Global | Most minutes of audio sent to the transcription model in a day. |
-| `hexTuning.extraSamples` | empty | string | Global | Optional folder of more recordings: *.jsonl lines {t, file, dur_s, text} next to their WAV files, as voice calls save them. Empty: Hex's own only. |
-| `hexTuning.onBattery` | `false` | boolean | Global | Work while the computer runs on battery. Off: it waits for the charger (Linux only: elsewhere apex cannot tell). |
+| `hexTuning` | unset | record | Any | Retired: does nothing. What apex kept is in apex/hex-tuning in OpenCode's state folder; you can delete it. |
 
 ### hostFlags (`hostFlags`)
 
@@ -1274,7 +1266,7 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 | `voice.call.desktop.credential` | `"temporary"` | `temporary`, `any` | Global | The key the app may get. temporary: only a short-lived one the voice server gives; if it cannot, a call from another machine fails. any: the key itself. |
 | `voice.call.confirm` | `false` | boolean | Global | Ask before a call starts ("Call this session?"). Off: the call starts at once. |
 | `voice.call.greeting` | `true` | boolean | Any | A moment after the call connects, the voice says who answers, such as "Aló, butler of my-server, go ahead". It skips the greeting when you speak first. |
-| `voice.call.crossServer` | `true` | boolean | Global | The butler reaches the sessions of the app's other servers, naming the server. Their own permissions apply there and a spoken yes never answers them. |
+| `voice.call.crossServer` | unset | boolean | Global | Which butler reaches the sessions of the app's other servers, with their own permissions. Not set: only your local server's. true: any server's. false: none. |
 | `voice.call.session` | `{}` | record | Global | Free parameters of the voice server's session as JSON (speed, reasoning...). What apex needs cannot be set here. Realtime only. |
 | `voice.call.vocabulary.terms` | `[]` | array | Global | Your own words (names, terms) the voice and the transcription should hear right. Sent as hints to the transcription and in the voice model's instructions. |
 | `voice.call.vocabulary.auto` | `false` | boolean | Global | Adds terms of the open project and sessions, found by code, and learns the ones the butler corrects. Off: no clear gain measured (docs/WORKBENCH.md). |
@@ -1340,7 +1332,7 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 | `modules.swarm` | on | boolean | Any | An orchestrator plus helper agents, each on the model of its tier. |
 | `modules.idleCompact` | off | boolean | Any | Summarises a session left idle for the time you set, to keep its context small. Each summary costs one model call. |
 | `modules.memorySync` | off | boolean | Global | Copies your memory wiki to a git repository you choose and back, so several machines share it. Needs the repository set in the memory sync settings. |
-| `modules.hexTuning` | off | boolean | Global | Teaches the Hex dictation app your names and terms from your saved dictations, with the model you choose. Does nothing if Hex is not installed. |
+| `modules.hexTuning` | off | boolean | Any | Retired: does nothing. apex no longer tunes Hex; the words Hex learned stay in Hex. |
 | `modules.plan` | on | boolean | Any | Keeps a task list for multi-step work and checks it as the agent goes. |
 | `modules.ui` | off | boolean | Any | Turns on apex's windows and forms in OpenCode: this settings page, the decision and credential forms and the live shell output. |
 | `modules.events` | on | boolean | Global | Lets programs outside OpenCode send events to apex, wake agents and run OpenCode tools without a model. Automations and the plan link need it on. |

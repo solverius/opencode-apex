@@ -85,7 +85,6 @@ export function autonomyActive(config: ApexConfig): Record<string, boolean> {
     "maintenance.stuck.mode": watcher,
     "maintenance.stuck.gate": watcher && stuck?.mode === "unattended",
     "advisor.learn.autoApply": (config.modules?.advisor ?? true) && config.advisor?.learn?.enabled !== false,
-    "hexTuning.mode": config.modules?.hexTuning === true && (config.hexTuning?.transcriber ?? "").trim() !== "",
     "hostFlags.mode": (config.hostFlags?.mode ?? "off") !== "off",
   }
 }

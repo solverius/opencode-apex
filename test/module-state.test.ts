@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const APEX = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
-const { apexConfigSchema } = await import(`${APEX}/core/config.ts`)
+const { apexConfigSchema, RETIRED_CONFIG_KEYS } = await import(`${APEX}/core/config.ts`)
 const { MODULE_DEFAULTS, moduleStates, effectiveModules, featureStates } = await import(`${APEX}/core/module-state.ts`)
 const { statsReport, readStats } = await import(`${APEX}/core/tour-stats.ts`)
 const { register: registerTour } = await import(`${APEX}/tour.ts`)
@@ -23,11 +23,11 @@ const check = (name: string, ok: boolean, detail: unknown = "") => {
 }
 
 // The schema's modules and this file never drift apart
-const schemaKeys = Object.keys((apexConfigSchema.shape.modules as any)._def.innerType.shape).sort()
-check("every modules.* key of the schema is in MODULE_DEFAULTS, and nothing else", JSON.stringify(schemaKeys) === JSON.stringify(Object.keys(MODULE_DEFAULTS).sort()), { schemaKeys, ours: Object.keys(MODULE_DEFAULTS).sort() })
+const schemaKeys = Object.keys((apexConfigSchema.shape.modules as any)._def.innerType.shape).filter((key) => !RETIRED_CONFIG_KEYS.includes(`modules.${key}`) || key === "browser").sort()
+check("every modules.* key of the schema that is not retired is in MODULE_DEFAULTS, and nothing else", JSON.stringify(schemaKeys) === JSON.stringify(Object.keys(MODULE_DEFAULTS).sort()), { schemaKeys, ours: Object.keys(MODULE_DEFAULTS).sort() })
 const states = moduleStates(apexConfigSchema.parse({}))
 check("defaults: the report lists every module", Object.keys(states).length === schemaKeys.length)
-check("defaults: plan, swarm, guard on; ui, idleCompact, hexTuning off", states.plan.effective && states.swarm.effective && states.guard.effective && !states.ui.effective && !states.idleCompact.effective && !states.hexTuning.effective)
+check("defaults: plan, swarm, guard on; ui, idleCompact off", states.plan.effective && states.swarm.effective && states.guard.effective && !states.ui.effective && !states.idleCompact.effective)
 
 // A config like the one in the report
 const config = apexConfigSchema.parse({

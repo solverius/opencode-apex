@@ -27,7 +27,7 @@ import type { CallBridge } from "./call-bridge"
 import { statusRetrySeconds } from "./voice-model"
 import { createDesktopCall, type DesktopCall, type DesktopHost, type ProcLike } from "./call-desktop"
 import { HELPER_HASH, HELPER_SOURCE } from "./call-helper-source"
-import { callingLine, onScreen, sameServers, serverName, chooseTarget, confirmLine, greetingLine, menuItems, noticeLine, refusalLine, type Choice, type Destination, type ServerView, type Target } from "./call-target-model"
+import { callingLine, onScreen, sameServers, serverName, chooseTarget, confirmLine, greetingLine, mayCross, menuItems, noticeLine, refusalLine, type Choice, type Destination, type ServerView, type Target } from "./call-target-model"
 
 type WindowCtx = Parameters<Parameters<typeof plugin.defineWindow>[0]>[0]
 type Obj = Record<string, unknown>
@@ -310,8 +310,8 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     }
   }
 
-  /** The butler reaches other servers only if the server that has it says so AND this computer's own apex does: a remote server cannot decide it alone. */
-  const crossServer = (host: string | null): boolean => statuses.get("local")?.status?.crossServer !== false && statuses.get(host ?? "")?.status?.crossServer !== false
+  /** Whether the butler of `host` reaches the other servers: this computer's own apex decides, a remote server never on its own. */
+  const crossServer = (host: string): boolean => mayCross(host, (server) => statuses.get(server)?.status?.crossServer)
 
   async function pickAndStart(pick: Choice | undefined, handedOver: boolean): Promise<void> {
     if (!handedOver) choice = pick ?? choice
@@ -329,7 +329,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
       servers: serverViews(),
       mode: modeNow(),
       ...(choice ? { choice } : {}),
-      crossServer: crossServer(currentKey()),
+      crossServer,
       title: route.sessionId ? ctx.GetService("Sessions").Get(route.sessionId, route.server)?.title : undefined,
     })
     callSession = route.sessionId ?? ""

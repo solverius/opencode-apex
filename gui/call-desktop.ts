@@ -76,6 +76,7 @@ export interface StartInput {
   readonly dest: Destination
   readonly lang: string
   readonly greeting?: string
+  /** The butler of `dest.host` may reach the sessions of the other servers. Off: every request for one is refused here. */
   readonly crossServer: boolean
 }
 
@@ -408,6 +409,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
         pump: decider === "server",
         ...(decider === "server" && origin ? { sessionID: origin.sessionId, directory: origin.directory, ...(origin.server !== hostKey ? { originServer: tokenOf(origin.server) } : {}) } : {}),
         servers: others(),
+        crossServer,
       }, 30)
       const out = started?.ok && isObj(started.json) ? (isObj(started.json.output) ? started.json.output : isObj(started.json.data) && isObj(started.json.data.output) ? started.json.data.output : started.json) : undefined
       if (over()) {

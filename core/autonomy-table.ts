@@ -60,15 +60,6 @@ export const AUTONOMY_TABLE: readonly AutonomyRow[] = [
     },
   },
   {
-    path: "hexTuning.mode",
-    values: { manual: "supervised", supervised: "supervised", unattended: "unsupervised" },
-    ownKey: ["unattended"],
-    reason: {
-      en: "It sends clips of your dictations to a model and changes another app. Its lowest mode already waits for your yes.",
-      es: "Envía fragmentos de tus dictados a un modelo y cambia otra aplicación. Su modo más bajo ya espera tu sí.",
-    },
-  },
-  {
     path: "hostFlags.mode",
     values: { manual: "suggest", supervised: "suggest", unattended: "manage" },
     ownKey: ["manual", "supervised", "unattended"],

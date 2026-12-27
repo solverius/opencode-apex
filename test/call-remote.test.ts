@@ -6,7 +6,7 @@
  * Run: bun test/call-remote.test.ts
  */
 import { parseCommand } from "../core/voice/helper-protocol"
-import { createCallHandlers, WINDOW_GONE_MS, type SessionPort } from "../core/wb-voice-call-rpc"
+import { appSessionPort, createCallHandlers, WINDOW_GONE_MS, type SessionPort } from "../core/wb-voice-call-rpc"
 import { createRemoteBridge, commandOf } from "../core/voice-call-remote"
 import { compose } from "../core/voice-call-federation"
 import { clientSecretsUrl, credentialFor } from "../core/voice/call-credential"
@@ -59,7 +59,7 @@ console.log("credentials")
 console.log("config")
 {
   const cfg = apexConfigSchema.parse({})
-  check("defaults: the app makes the call, temporary credentials only, no confirmation, greeting on, other servers on", cfg.voice.call.desktop.enabled === true && cfg.voice.call.desktop.credential === "temporary" && cfg.voice.call.confirm === false && cfg.voice.call.greeting === true && cfg.voice.call.crossServer === true)
+  check("defaults: the app makes the call, temporary credentials only, no confirmation, greeting on, other servers not written", cfg.voice.call.desktop.enabled === true && cfg.voice.call.desktop.credential === "temporary" && cfg.voice.call.confirm === false && cfg.voice.call.greeting === true && cfg.voice.call.crossServer === undefined)
 }
 
 console.log("the bridge")
@@ -125,7 +125,7 @@ console.log("the server's decider, driven by the app")
   })
   const call = (m: string, input: unknown = {}) => handlers[m]!(input as never) as Promise<Record<string, unknown>>
   const status = await call("call.status")
-  check("the status tells the window how to call, without the key", status.desktop === true && status.confirm === false && status.greeting === true && status.crossServer === true && !JSON.stringify(status).includes("REAL-KEY"))
+  check("the status tells the window how to call, without the key", status.desktop === true && status.confirm === false && status.greeting === true && !("crossServer" in status) && !JSON.stringify(status).includes("REAL-KEY"))
   const started = await call("call.remote.start", { sessionID: "ses_1", directory: "/p", lang: "es", sameMachine: false })
   const helper = started.helper as { target: CallTarget; credential: string; config: { model: string }; context: { mode: string } }
   check("start gives the helper the settings, the address and a temporary credential", started.ok === true && helper.credential === "temporary" && helper.target.authorization === "Bearer ek_TEMP" && helper.config.model === "p/m" && helper.context.mode === "session", started)
@@ -157,20 +157,20 @@ console.log("the server's decider, driven by the app")
 
 console.log("a butler of one server for a session of another")
 {
-  const seen: Array<{ origin: { sessionID: string; directory: string }; hasRemote: boolean }> = []
+  const seen: Array<{ origin: { sessionID: string; directory: string }; hasRemote: boolean; cross?: boolean }> = []
   let bridgeOf: import("../core/voice-call-remote").RemoteBridge | undefined
   const base = apexConfigSchema.parse({ voice: { enabled: true, call: { enabled: true, model: "p/m", mode: "butler" } } })
   const handlers = createCallHandlers({
     config: () => base.voice,
     daemon: { async post() { throw new Error("no daemon") } },
     session: { async prompt() { return true }, async messages() { return { data: [] } } },
-    butler: (origin, _lang, hooks) => (seen.push({ origin, hasRemote: hooks.remote !== undefined }), (bridgeOf = hooks.remote), { turn: async () => null, resume: async () => null, done() {}, asks: async () => null, close() {} }),
+    butler: (origin, _lang, hooks) => (seen.push({ origin, hasRemote: hooks.remote !== undefined, cross: hooks.crossServer }), (bridgeOf = hooks.remote), { turn: async () => null, resume: async () => null, done() {}, asks: async () => null, close() {} }),
     resolve: () => ({ ok: true, target: target() }),
     fetch: (async () => new Response(JSON.stringify({ value: "ek_TEMP" }), { status: 200 })) as unknown as typeof fetch,
     now: Date.now,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
   })
-  const started = (await handlers["call.remote.start"]!({ sessionID: "ses_7", directory: "/w", lang: "en", originServer: "http://workshop:4096", servers: [{ key: "http://workshop:4096", name: "workshop" }] } as never)) as Record<string, unknown>
+  const started = (await handlers["call.remote.start"]!({ sessionID: "ses_7", directory: "/w", lang: "en", originServer: "http://workshop:4096", servers: [{ key: "http://workshop:4096", name: "workshop" }], crossServer: true } as never)) as Record<string, unknown>
   check("the butler's origin is the session of the other server, by its composed id, and it gets the app's bridge", started.ok === true && seen[0]?.origin.sessionID === compose("http://workshop:4096", "ses_7") && seen[0]?.hasRemote === true, seen)
   check("the other servers of the app are known to it", bridgeOf?.servers().map((x) => x.name).join() === "workshop")
   bridgeOf!.requestHandoff("local")
@@ -178,6 +178,24 @@ console.log("a butler of one server for a session of another")
   const again = (await handlers["call.remote.sync"]!({} as never)) as { handoff?: { server: string } }
   check("a handoff to another butler is told to the app once", sync.handoff?.server === "local" && again.handoff === undefined)
   await handlers["call.stop"]!({} as never)
+  await handlers["call.remote.start"]!({ sessionID: "", lang: "en", servers: [{ key: "http://workshop:4096", name: "workshop" }] } as never)
+  check("the butler hears whether the app lets it reach them; an app that does not say so does not", seen[0]?.cross === true && seen[1]?.cross === false, seen)
+  await handlers["call.stop"]!({} as never)
+}
+
+console.log("which sessions the call works in")
+{
+  const bridge = createRemoteBridge()
+  bridge.sync({ servers: [{ key: "srv1", name: "workshop" }] })
+  const asked: string[] = []
+  const own = { async prompt(id: string) { return (asked.push(id), true) }, async messages() { return null } }
+  const id = compose("srv1", "ses_far")
+  await appSessionPort(own, bridge, () => false).prompt(id, "/d", "x")
+  check("not allowed: nothing is asked of the app for a session of another server", asked.join() === id && (bridge.sync({}).relays ?? []).length === 0)
+  const waiting = appSessionPort(own, bridge, () => true).prompt(id, "/d", "x")
+  await new Promise((r) => setTimeout(r, 5))
+  check("allowed: it goes through the app", asked.length === 1 && bridge.sync({}).relays?.[0]?.path === "/api/session/ses_far/prompt")
+  void waiting
 }
 
 console.log(`\n${passed} ✓ · ${failed} ✗`)

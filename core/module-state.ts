@@ -1,6 +1,6 @@
 /**
  * What is really on (2.4.42). One source for `apex_stats`, the tour and its setup form:
- *  - `moduleStates`: every key of `modules.*` in the schema, with its effective value (the default when unset, off when a module it
+ *  - `moduleStates`: every key of `modules.*` in the schema that is not retired, with its effective value (the default when unset, off when a module it
  *    depends on is off, off when it failed to load) next to the configured one.
  *  - `featureStates`: the functions that are switched on by their own key and not by `modules.*` (voice, workbench, stuck watcher,
  *    learning, swarm and plan options, shell, secrets, host flags), already accounting for their parent module.
@@ -20,7 +20,6 @@ export const MODULE_DEFAULTS = {
   swarm: true,
   idleCompact: IDLE_COMPACT_MODULE_DEFAULT,
   memorySync: false,
-  hexTuning: false,
   plan: true,
   ui: false,
   events: true,
@@ -43,7 +42,6 @@ const ISOLATE_NAME: Partial<Record<ModuleKey, string>> = {
   ui: "ui",
   idleCompact: "idle compact",
   memorySync: "memory sync",
-  hexTuning: "hex tuning",
   events: "events",
   advisor: "advisor",
   endpoints: "endpoints",

@@ -42,7 +42,7 @@ const PLACE: readonly (readonly [string, GroupId])[] = [
   ["advisor.learn.nudge.hidden", "advanced"],
   ["advisor.learn.recall.embeddings.dim", "advanced"],
   ["modules.browser", "advanced"],
-  ["modules.hexTuning", "voice"],
+  ["modules.hexTuning", "advanced"],
   ["browser.", "advanced"],
   ["usage.", "advanced"],
   // Not a module chip: the page draws it in its own card, above the groups.
@@ -76,7 +76,7 @@ const PLACE: readonly (readonly [string, GroupId])[] = [
   ["plan.", "plan"],
   ["ui.panel.", "plan"],
   ["voice.", "voice"],
-  ["hexTuning.", "voice"],
+  ["hexTuning", "advanced"],
   ["hostFlags.", "permissions"],
   ["events.", "automations"],
   ["extras.", "automations"],
@@ -111,7 +111,7 @@ export const COMMON: ReadonlySet<string> = new Set([
   "plan.dependencies", "plan.recite", "plan.bar", "plan.closeCheck", "plan.checks",
   "voice.enabled", "voice.tts.model", "voice.tts.voice", "voice.tts.speed",
   "voice.call.enabled", "voice.call.model", "voice.call.mode", "voice.call.agent", "voice.call.butler.agent",
-  "modules.hexTuning", "hexTuning.mode", "hexTuning.transcriber", "hostFlags.mode",
+  "hostFlags.mode",
   "events.tools.enabled", "events.sources", "extras.astGrep.enabled",
   "shell.unbuffer", "shell.liveOutput.autoOpen",
   "maintenance.stuck.mode", "maintenance.stuck.busyWarnMin", "maintenance.stuck.busyActMin", "maintenance.stuck.standalone",
@@ -122,6 +122,7 @@ export const COMMON: ReadonlySet<string> = new Set([
 export const RETIRED: ReadonlySet<string> = new Set([
   "cred.mobile.allowTyped", "advisor.hints.manyCallsThreshold", "modules.browser", "tour.model", "tour.demos.cred",
   "advisor.learn.nudge.hidden", "advisor.learn.recall.embeddings.dim", "plan.minSteps",
+  "modules.hexTuning", "hexTuning",
 ])
 
 /** Old names that repeat another key and still work (core/config.ts OLD_CONFIG_KEYS; test/retired-keys.test.ts keeps both equal): old key → the key to use. */
@@ -142,14 +143,11 @@ export const MODULE_DEFAULT_ON: ReadonlySet<string> = new Set([
 /** Model keys of the helper agents: pick from the models OpenCode lists, or type `providerID/modelID`, `tier:fast` or a comma-separated fallback list. */
 export const CHAT_MODEL_KEYS: ReadonlySet<string> = new Set([
   "advisor.model", "advisor.librarian.model", "swarm.tiers.orchestrator", "swarm.tiers.fast", "swarm.tiers.specialist",
-  "swarm.tiers.deep", "swarm.tiers.vision", "tour.model", "voice.call.butler.model", "hexTuning.model",
+  "swarm.tiers.deep", "swarm.tiers.vision", "tour.model", "voice.call.butler.model",
 ])
 
-/** Speech and transcription model keys: the picker lists what the `voice.models` RPC returns for the kind. */
-export const VOICE_MODEL_KEYS: Readonly<Record<string, "speech" | "transcription">> = {
-  "voice.tts.model": "speech",
-  "hexTuning.transcriber": "transcription",
-}
+/** Speech model keys: the picker lists what the `voice.models` RPC returns. */
+export const VOICE_MODEL_KEYS: ReadonlySet<string> = new Set(["voice.tts.model"])
 
 /** Text keys that hold a prompt or a paragraph: edited in a multi-line field. */
 export const LONG_TEXT_KEYS: ReadonlySet<string> = new Set([
@@ -162,9 +160,10 @@ export const JSON_KEYS: ReadonlySet<string> = new Set([
   "advisor.related.groups", "advisor.related.extractors", "voice.tts.voices", "voice.tts.speeds",
 ])
 
-/** Union keys that are really a short list of choices: `extras.credentialUse.enabled` is true, false or "auto". */
+/** Keys that are really a short list of choices: `extras.credentialUse.enabled` is true, false or "auto"; `voice.call.crossServer` means something else unset. */
 export const UNION_CHOICES: Readonly<Record<string, readonly (boolean | string)[]>> = {
   "extras.credentialUse.enabled": ["auto", true, false],
+  "voice.call.crossServer": [true, false],
 }
 
 /** The unit of a number key, from its name. Empty when the number is a plain count or a ratio. */

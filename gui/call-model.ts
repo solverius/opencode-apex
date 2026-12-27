@@ -29,7 +29,7 @@ export interface CallStatus {
   mode?: "session" | "butler"
   code?: string
   error?: string
-  /** 2.4.42, from the server's settings: the app makes the call (default), asks first, greets, and lets the butler reach other servers. */
+  /** 2.4.42, from the server's settings: the app makes the call (default), asks first, greets, and whether a butler reaches other servers (absent: not written, see `mayCross`). */
   desktop?: boolean
   confirm?: boolean
   greeting?: boolean

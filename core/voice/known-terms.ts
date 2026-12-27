@@ -1,11 +1,10 @@
 /**
- * Terms the tuner may learn because they are KNOWN: names of the person's project folders, the repository names in their git
- * remotes and the names of their dependencies. Terms already in Hex's list and terms the person confirmed are added by the caller.
- * Reads files only; nothing here talks to OpenCode or Hex.
+ * Names a person is likely to say on a call: their project folders, the repository names in their git remotes and the names of their
+ * dependencies. Used by the cold vocabulary (core/voice-call-vocab.ts). Reads files only; nothing here talks to OpenCode.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { basename, join } from "node:path"
-import { isOrdinary, keyOf, words } from "./hex-diff.js"
+import { isOrdinary, keyOf, words } from "./words.js"
 
 const read = (file: string): string => {
   try {

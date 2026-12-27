@@ -52,7 +52,7 @@ import {
 import { callInstructions, GREETING, longWorkLine, quietLine, startLine, withExtra } from "../core/voice/spoken.js"
 import type { CallTarget, ResolveResult } from "../core/voice/call-config.js"
 import { holdLine, mouthInstructions } from "../core/voice/butler.js"
-import { keyOf } from "../core/hex-diff.js"
+import { keyOf } from "../core/voice/words.js"
 import { recentChat } from "../core/voice/chat.js"
 import type { SpokenAnswer } from "../core/voice/consent.js"
 import { createPlayback, cutNote, cutRecord, END_SLACK_MS, heardMs, OUTPUT_LAG_MS, splitHeard } from "../core/voice/interrupt.js"

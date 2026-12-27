@@ -37,7 +37,6 @@ console.log("the table")
     "maintenance.stuck.mode": ["shadow", "supervised", "unattended"],
     "maintenance.stuck.gate": ["earned", "earned", "earned"],
     "advisor.learn.autoApply": ["off", "off", "wiki"],
-    "hexTuning.mode": ["supervised", "supervised", "supervised"],
     "hostFlags.mode": ["off", "off", "off"],
   }
   check("it lists exactly these functions", same(AUTONOMY_TABLE.map((row) => row.path), Object.keys(expected)))
@@ -56,7 +55,7 @@ console.log("nothing changes without it")
 {
   for (const written of [
     {},
-    { workbench: { enabled: true, autonomy: "unattended" }, maintenance: { stuck: { mode: "off", gate: "open" } }, advisor: { learn: { autoApply: true } }, hexTuning: { mode: "unsupervised" }, hostFlags: { mode: "manage" }, swarm: { safeDefaults: true } },
+    { workbench: { enabled: true, autonomy: "unattended" }, maintenance: { stuck: { mode: "off", gate: "open" } }, advisor: { learn: { autoApply: true } }, hostFlags: { mode: "manage" }, swarm: { safeDefaults: true } },
   ]) {
     const config = apexConfigSchema.parse(written) as ApexConfig
     const out = withAutonomy(config, { merged: written })
@@ -95,8 +94,8 @@ console.log("it only touches the keys of the table")
   }
   const { config, functions } = run({ autonomy: "unattended" })
   const state = autonomyState(config, functions)
-  check("unattended does not switch on workbench, watcher, Hex or host flags", !state.functions["workbench.autonomy"]!.on && !state.functions["maintenance.stuck.mode"]!.on && !state.functions["hexTuning.mode"]!.on && !state.functions["hostFlags.mode"]!.on)
-  check("Hex and host flags say they need their own key", state.functions["hexTuning.mode"]!.needsOwnKey === "unsupervised" && state.functions["hostFlags.mode"]!.needsOwnKey === "manage")
+  check("unattended does not switch on workbench, watcher or host flags", !state.functions["workbench.autonomy"]!.on && !state.functions["maintenance.stuck.mode"]!.on && !state.functions["hostFlags.mode"]!.on)
+  check("host flags say they need their own key", state.functions["hostFlags.mode"]!.needsOwnKey === "manage")
   check("the watcher runs with the workbench, or standalone", autonomyActive(run({ workbench: { enabled: true } }).config)["maintenance.stuck.mode"] === true && autonomyActive(run({ maintenance: { stuck: { standalone: true } } }).config)["maintenance.stuck.mode"] === true)
 }
 
@@ -136,7 +135,7 @@ console.log("layers")
 
 console.log("a repository cannot set or raise it")
 {
-  const hostile = { autonomy: "unattended", workbench: { autonomy: "unattended" }, maintenance: { stuck: { mode: "unattended", gate: "open" } }, advisor: { learn: { autoApply: "wiki" } }, hexTuning: { mode: "unsupervised" }, hostFlags: { mode: "manage" } }
+  const hostile = { autonomy: "unattended", workbench: { autonomy: "unattended" }, maintenance: { stuck: { mode: "unattended", gate: "open" } }, advisor: { learn: { autoApply: "wiki" } }, hostFlags: { mode: "manage" } }
   const plain = (await load()).config
   const places: [string, () => void][] = [
     ["opencode.json of the project", () => write(repoEntry, entry(hostile))],

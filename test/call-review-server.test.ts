@@ -104,7 +104,7 @@ const KEY = "srv1"
     bridge = remote!
     return { turn: async () => ({ say: "Voy.", hangUp: false, sent: [{ sessionID: id, directory: "/far", title: "Far (workshop)", text: "pasa los tests" }] }), resume: async () => null, done() {}, asks: async () => null, close() {} }
   })
-  const { call } = await w.call("call.remote.start", { sessionID: "ses_1", lang: "es", servers: [{ key: KEY, name: "workshop" }] })
+  const { call } = await w.call("call.remote.start", { sessionID: "ses_1", lang: "es", servers: [{ key: KEY, name: "workshop" }], crossServer: true })
   await w.call("call.remote.sync", { call, seq: 1, state: { snapshot: snap, delegations: [{ id: "d1", request: "pasa los tests en workshop", heard: true }] } })
   await wait(20)
   const out = await w.call("call.remote.sync", { call, seq: 2 })
