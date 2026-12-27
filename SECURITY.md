@@ -45,7 +45,8 @@ What apex does not try to stop: a process already running as your user with your
 | Permission request, command, recent session activity (redacted) | The advisor model | When a permission is asked |
 | Transcript text | The librarian model | The daily review and learning, when on |
 | Audio, speech text | The provider of the voice model you chose | Only after you choose one |
-| Your Hex recordings (short clips) | The transcription model you set | Only with `hexTuning` on and a model set |
+| Your Hex recordings (short clips: the doubtful ones and a random sample) | The transcription model you set | Only with `hexTuning` on and a model set |
+| Text of doubtful Hex dictations (redacted) | The model in `hexTuning.model` | Same, unless `hexTuning.filterModel` is `false` |
 | The wiki | A git repository you name | Only with `modules.memorySync` on |
 | Requests from the Internet | Your OpenCode server, through a tunnel | Only for endpoints you create |
 | A model file (roughly 130 to 190 MB) | Downloaded from a public model host | Only after you agree, for recall by meaning |

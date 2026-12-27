@@ -1590,7 +1590,7 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "modules.browser",
   // Memory leaves the machine and synced orders become standing instructions everywhere (docs/MEMORY-SYNC.md)
   "modules.memorySync",
-  // Dictations are private: the module reads them and sends short clips to the model chosen in hexTuning.transcriber (docs/HEX.md)
+  // Dictations are private: the module reads them, sends doubtful phrases to hexTuning.model and short clips to hexTuning.transcriber (docs/HEX.md)
   "modules.hexTuning",
   // Whole blocks
   "redact",
