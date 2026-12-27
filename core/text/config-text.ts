@@ -183,7 +183,6 @@ export const PHRASES_ES: Readonly<Record<string, string>> = {
   "repository .opencode/opencode-apex.jsonc (deprecated)": "repositorio .opencode/opencode-apex.jsonc (obsoleto)",
   "repository .opencode/apex.jsonc": "repositorio .opencode/apex.jsonc",
   "personal project file": "archivo personal del proyecto",
-  "autonomy (general)": "autonomía (general)",
   'repository trust is "ask" and these options match none of your own config files': "la confianza en repositorios está en «ask» y estas opciones no coinciden con ninguno de tus archivos de configuración",
   "sensitive: counts only from your own global or personal config, never from a repository": "sensible: solo cuenta desde tu configuración global o personal, nunca desde un repositorio",
   'repository trust is "ask" and these settings are rejected': "la confianza en repositorios está en «ask» y rechazaste estos ajustes",

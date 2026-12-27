@@ -42,7 +42,7 @@ The last call resets the key to its default (the key is removed from the file).
 | Rows | A short title, one sentence of help, the technical key, the default when changed, where the value comes from, and marks for restart, read-only and retired. |
 | Search | Finds a key by title or help text and opens its group. |
 
-The page follows the window language (Spanish for `es…`, English otherwise). Every key is documented in [CONFIG.md](CONFIG.md#all-settings). Where each layer lives and how they merge: [CONFIG.md](CONFIG.md#where-apex-reads-settings-from).
+The page follows the window language (Spanish for `es…`, English otherwise; [LANGUAGE.md](LANGUAGE.md) says how to fix one). Every key is documented in [CONFIG.md](CONFIG.md#all-settings). Where each layer lives and how they merge: [CONFIG.md](CONFIG.md#where-apex-reads-settings-from).
 
 Warnings on the overview come from `settings.explain`: ignored keys, retired keys still set, repository settings that wait for your answer (`projectConfig.trust: "ask"`), an old `opencode-apex.jsonc`, and files changed since apex loaded.
 

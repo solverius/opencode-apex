@@ -153,6 +153,7 @@ Sensitive paths (`SENSITIVE_CONFIG_PATHS` in `core/config.ts`; a path covers its
 | Path | Why |
 | --- | --- |
 | `autonomy` | how much apex does on its own ([AUTONOMY.md](AUTONOMY.md)) |
+| `language` | the language you read ([LANGUAGE.md](LANGUAGE.md)): yours to choose |
 | `modules.redact`, `redact` | turns redaction off or changes what is hidden from the model |
 | `modules.cred`, `cred` | turns off the credential store or changes its secrets and minimum length |
 | `cred.mobile.allowTyped` | retired: accepted and ignored, with one warning at load (typing a secret on the phone is gone; see [CRED.md](CRED.md#opencode-mobile-app)). The `cred` block stays global-only |
@@ -174,6 +175,7 @@ Sensitive paths (`SENSITIVE_CONFIG_PATHS` in `core/config.ts`; a path covers its
 | `notifications.quietAgents` | which agents' sessions send no push |
 | `workbench.autonomy`, `workbench.unattendedDailyCap`, `workbench.watchDays` | how far changes apply without the person, and how long they are watched |
 | `voice.tts.model` | which model receives the text (a repository must not choose who gets it) |
+| `voice.call.instructions`, `voice.call.silenceSeconds`, `voice.call.workMinutes` | what the voice is told, and when a forgotten call hangs up (a repository must not keep a paid call open) |
 | `usage.dbPath` | which database the usage store opens |
 
 `projectConfig` (the trust gate) is sensitive too. Set these in the global `opencode.json` or in the personal file.
