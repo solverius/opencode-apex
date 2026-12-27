@@ -8,6 +8,9 @@
  *     code itself understands; `voice.call.forcedOnScreen` keeps those for the screen.
  *   - One question at a time: permissions wait for their turn, and so does an order apex held back. apex words the question about a
  *     permission itself, always; the butler never does.
+ *   - What the call is about, one session or all of them, is a list of actions checked here (core/voice/call-scopes.ts): in scope `session`
+ *     an action that is not in its list, or that names another session, is refused with the reason. The scope changes only when the person's own
+ *     words ask for it, or answer apex's question about it, or with the selector of the window; never because a model or a text says so.
  *   - No answer, or one that cannot be read: `turn` says so and the caller sends the words to the session as before.
  *   - Turns run one at a time, so an answer never meets a question it has not seen.
  */
@@ -24,8 +27,10 @@ import { callHooks, type CallHooks, type CallMemoryInput } from "./voice-call-ho
 import { messagesOf, progressOf, settled } from "./voice/call.js"
 import type { SpokenAnswer } from "./voice/consent.js"
 import { sentenceStart } from "./voice/interrupt.js"
-import { boardOf, BUTLER_AGENT_ID, callRecordOf, FORMAT_REMINDER, hangUpOf, isNo, isProse, isYes, verdictOf, openingOf, parseButler, recentOf, REFUSAL, resumeOf, reviewQuestion, shortSay, TRY_IT_NOTE, turnOf, type BoardLine, type ButlerAction, type ButlerReply } from "./voice/butler.js"
+import { boardOf, BUTLER_AGENT_ID, callRecordOf, FORMAT_REMINDER, hangUpOf, isNo, isProse, isYes, verdictOf, openingOf, parseButler, recentOf, REFUSAL, movedOf, resumeOf, reviewQuestion, shortSay, TRY_IT_NOTE, TRY_IT_SESSION_NOTE, turnOf, type BoardLine, type ButlerAction, type ButlerReply } from "./voice/butler.js"
 import { risksOf } from "./voice/risk.js"
+import { actionsOf, type ActionChanges, type ActionName, type Scope } from "./voice/call-scopes.js"
+import { alreadyLine, askedScope, justNo, movedLine, notMovedLine, outsideLine, scopeQuestion, stayLine } from "./voice/scope-speech.js"
 import { isDelicate, partsOf, permissionRisks, readPermission, shorten, type Reading, type Reads } from "./voice/permission-speech.js"
 import { speechOf } from "./voice/spoken.js"
 
@@ -56,6 +61,8 @@ const HANG_ASK: readonly [string, string] = ["¿Cuelgo la llamada?", "Shall I ha
 /** Said when the person's yes released a held order. */
 const CONFIRMED_SAY: readonly [string, string] = ["Vale, lo mando.", "Okay, sending it."]
 const DONE_SAY: readonly [string, string] = ["Hecho.", "Done."]
+/** Added to a refusal of the scope. */
+const GO_GLOBAL = ". Say it is outside, in a few words, and add {\"type\":\"scope\",\"to\":\"global\"}: apex asks the person whether to go global"
 const FAILED_SAY: readonly [string, string] = ["No he podido hacerlo.", "I could not do it."]
 /** Said when an order was held back and the butler could not say it itself. */
 const HELD_SAY: readonly [(order: string) => string, (order: string) => string] = [(o) => `Esa orden necesita que me la confirmes antes${o ? `: «${o}»` : ""}. ¿La hago?`, (o) => `That order needs your confirmation first${o ? `: "${o}"` : ""}. Shall I go ahead?`]
@@ -102,6 +109,8 @@ export interface ButlerServer {
   prompt(sessionID: string, text: string): Promise<boolean>
   messages(sessionID: string): Promise<unknown>
   info(sessionID: string): Promise<{ title: string; directory: string } | null>
+  /** That session is `root` or one of its subagents. Absent: only `root` itself counts. */
+  belongs?(sessionID: string, root: string): Promise<boolean>
   /** Throws when the list cannot be read: it is not an empty one. */
   permissions(sessionID: string): Promise<Ask[]>
   questions(sessionID: string): Promise<Ask[]>
@@ -145,6 +154,12 @@ export interface ButlerDeps {
   /** How a permission is read out: `brief` (default), `full`, or `notice` (voice.call.permissionReading). */
   readonly reading?: () => Reading
   readonly onFixes?: (fixes: readonly { readonly said: string; readonly meant: string }[]) => void
+  /** What the call is about when it starts (default: global). */
+  readonly scope?: Scope
+  /** `voice.call.butler.actions`: what is added to or taken from the list of each scope. */
+  readonly actions?: ActionChanges
+  /** The session the person's window shows now, as this butler names it; "": unknown or none. */
+  readonly screen?: () => string
 }
 
 export interface Sent {
@@ -188,7 +203,20 @@ export interface Butler {
   cutAsk?(): void
   /** A permission of that session is known and the person may answer it aloud (not screen-only). */
   canAnswer?(sessionID: string): boolean
+  /** What the call is about now, and its session ("": none). Absent (a test double): the scope and session it started with. */
+  about?(): { readonly scope: Scope; readonly sessionID: string; readonly directory: string }
+  /** The person changed the scope in the window. The sentence that says so; "": it was already so; null: there is no such session. */
+  move?(to: Scope, sessionID?: string): Promise<string | null>
   close(): void
+}
+
+/** A question of apex's about the scope that waits for the person's yes. `follow`: they look at another session now. */
+interface Offer {
+  readonly id: string
+  readonly to: Scope | "follow"
+  readonly sessionID?: string
+  readonly turn: number
+  readonly askedAt: number
 }
 
 /** What waits for the person, as this call knows it. */
@@ -204,6 +232,20 @@ interface Known extends Ask {
 
 export function createButler(deps: ButlerDeps, origin: { sessionID: string; directory: string }, lang: string): Butler {
   const { server } = deps
+  let scope: Scope = deps.scope ?? "global"
+  const lists: Record<Scope, ReadonlySet<ActionName>> = { session: actionsOf("session", deps.actions), global: actionsOf("global", deps.actions) }
+  /** The session work goes to when none is named: the only one there is in scope `session`. */
+  let home = { ...origin }
+  /** The change of scope that waits for a yes, and the one the answer being carried out must ask about. */
+  let offer: Offer | undefined
+  let offers = 0
+  let offerNow: { readonly to: Scope | "follow"; readonly sessionID?: string; readonly title: string } | undefined
+  /** An action of this turn was refused because of the scope. */
+  let outside = false
+  /** The scope changed in this turn: what the person hears first. */
+  let moved = ""
+  /** The other session on the screen the person was asked about already: once per change. */
+  let followAsked = ""
   const news: string[] = []
   const known = new Map<string, Known>()
   /** Permissions answered in this call: a list read a moment earlier may still carry them. */
@@ -285,19 +327,78 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
     session = await server.open()
     if (session === null) return
     // No origin session (a call from the keyboard shortcut with no session at all, 2.4.32): nothing to read about it.
+    const single = scope === "session"
     const infoNow = origin.sessionID === "" ? Promise.resolve(null) : server.info(origin.sessionID)
     // Memory and projects are read together with the rest, and the opening goes without them if they are slow: it must not wait.
     const [info, messages, others, projects, memory] = await Promise.all([
       infoNow,
       origin.sessionID === "" ? Promise.resolve(null) : server.messages(origin.sessionID),
-      listed("", 9).catch(() => []),
-      soft(server.projects && (() => server.projects!("")), [], OPENING_EXTRA_MS),
+      single ? [] : listed("", 9).catch(() => []),
+      single ? [] : soft(server.projects && (() => server.projects!("")), [], OPENING_EXTRA_MS),
       infoNow.then((i) => soft(origin.sessionID !== "" ? server.memory && (() => server.memory!({ sessionID: origin.sessionID, directory: i?.directory || origin.directory, title: i?.title ?? "", query: "" })) : undefined, "", OPENING_EXTRA_MS)).catch(() => ""),
     ])
     const title = info?.title ?? ""
     if (origin.sessionID !== "") board.set(origin.sessionID, { id: origin.sessionID, title, state: "idle", task: "" })
-    await ask(openingOf({ sessionID: origin.sessionID, title, directory: info?.directory || origin.directory, recent: recentOf(messagesOf(messages)), others: others.filter((line) => !line.startsWith(`${origin.sessionID} `)).slice(0, 8), projects: projects.slice(0, 10), memory }, lang))
+    await ask(openingOf({ sessionID: origin.sessionID, title, directory: info?.directory || origin.directory, recent: recentOf(messagesOf(messages)), others: others.filter((line) => !line.startsWith(`${origin.sessionID} `)).slice(0, 8), projects: projects.slice(0, 10), memory }, lang, scope, lists[scope]))
   }).catch(() => undefined)
+
+  /** The session of the call or one of its subagents. */
+  const mine = async (sessionID: string): Promise<boolean> => home.sessionID !== "" && (sessionID === home.sessionID || (await server.belongs?.(sessionID, home.sessionID).catch(() => false)) === true)
+
+  /** Why the scope does not let this action through, for the butler. Null: it does. */
+  async function refusal(action: ButlerAction): Promise<string | null> {
+    if (!lists[scope].has(action.type)) {
+      const other: Scope = scope === "session" ? "global" : "session"
+      if (scope === "session" && lists[other].has(action.type)) {
+        outside = true
+        return `[failed] NOT done: "${action.type}" is not an action of a call about one session${GO_GLOBAL}`
+      }
+      return `[failed] NOT done: "${action.type}" is not an action of this call (the person's settings leave it out)`
+    }
+    if (scope !== "session") return null
+    const waiting = action.type === "permission" || action.type === "answer" ? known.get(action.id) : undefined
+    // `scope` names the session to stay in: only the one the person has on the screen.
+    const named = waiting ? waiting.sessionID : "session" in action && action.session ? action.session : ""
+    if (named === "" || (action.type === "scope" && named === deps.screen?.()) || (await mine(named))) return null
+    outside = true
+    return `[failed] NOT done: that is another session, and this call is only about ${home.sessionID}${GO_GLOBAL}`
+  }
+
+  /** Changes what the call is about. The sentence for the person, or null when there is no such session (nothing changes). */
+  async function moveTo(to: Scope, sessionID?: string): Promise<string | null> {
+    let title = ""
+    if (to === "session") {
+      const id = sessionID || deps.screen?.() || home.sessionID
+      const info = id === "" ? null : await server.info(id).catch(() => null)
+      if (!info) return null
+      home = { sessionID: id, directory: info.directory || (id === home.sessionID ? home.directory : "") }
+      title = info.title
+      if (!board.has(id)) board.set(id, { id, title, state: "idle", task: "" })
+    }
+    scope = to
+    offer = undefined
+    // A question that waited belongs to what the call was about. One of another session is read again if the call goes back to global.
+    held.clear()
+    if (to === "session") for (const k of [...known.values()]) if (!(await mine(k.sessionID))) forget(k)
+    const [others, projects, recent] = await Promise.all([
+      to === "global" ? soft(() => listed("", 9), [], OPENING_EXTRA_MS) : [],
+      to === "global" ? soft(server.projects && (() => server.projects!("")), [], OPENING_EXTRA_MS) : [],
+      to === "session" ? soft(async () => recentOf(messagesOf(await server.messages(home.sessionID))), "", OPENING_EXTRA_MS) : "",
+    ])
+    news.push(movedOf(to, lists[to], { ...home, title, recent, others: others.filter((line) => !line.startsWith(`${home.sessionID} `)).slice(0, 8), projects: projects.slice(0, 10) }))
+    record.push(to === "global" ? "the call went global" : `the call stayed in the session ${clipLine(title, 60) || home.sessionID}`)
+    return movedLine(lang, to, title)
+  }
+
+  /** The person now looks at another session than the one of the call: asked once per change, only while they talk. */
+  async function screenChange(): Promise<{ readonly sessionID: string; readonly title: string } | undefined> {
+    const seen = deps.screen?.() ?? ""
+    if (scope !== "session" || seen === "" || !lists.session.has("scope")) return undefined
+    if (seen === home.sessionID) followAsked = ""
+    if (seen === home.sessionID || seen === followAsked || (await mine(seen))) return undefined
+    const info = await soft(() => server.info(seen), null, OPENING_EXTRA_MS)
+    return info ? { sessionID: seen, title: info.title } : undefined
+  }
 
   const working = (sent: Sent): Sent => {
     board.set(sent.sessionID, { id: sent.sessionID, title: sent.title, state: "working", task: sent.text })
@@ -369,7 +470,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
     let verdict: { ok: boolean; reason: string } | null = null
     if (server.review) {
       let timer: ReturnType<typeof setTimeout> | undefined
-      verdict = await Promise.race([server.review(origin.sessionID, { kind, text: reviewed, risks, asked: asked.slice(-3), yes: words !== "" && isYes(words), ...(backAsked !== "" ? { question: backAsked } : {}) }).catch(() => null), new Promise<null>((done) => (timer = setTimeout(() => done(null), deps.reviewMs ?? REVIEW_MS)))])
+      verdict = await Promise.race([server.review(home.sessionID, { kind, text: reviewed, risks, asked: asked.slice(-3), yes: words !== "" && isYes(words), ...(backAsked !== "" ? { question: backAsked } : {}) }).catch(() => null), new Promise<null>((done) => (timer = setTimeout(() => done(null), deps.reviewMs ?? REVIEW_MS)))])
       clearTimeout(timer)
     }
     if (verdict?.ok) return null
@@ -388,7 +489,9 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
 
   /** Carries one action out. The line for the butler; `sent` when a session got work; `look` when the butler must read it now. */
   async function act(action: ButlerAction, words: string): Promise<{ line: string; sent?: Sent; look?: boolean; hangUp?: boolean }> {
-    const target = "session" in action && action.session ? action.session : origin.sessionID
+    const no = await refusal(action)
+    if (no !== null) return { line: no, look: true }
+    const target = "session" in action && action.session ? action.session : home.sessionID
     if (target === "" && (action.type === "send" || action.type === "watch" || action.type === "model")) return { line: "[failed] this call has no session of its own: name the session (see [sessions]) or open one with new_session", look: true }
     switch (action.type) {
       case "send": {
@@ -397,7 +500,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         if (full(target)) return FULL
         const stop = await gate(action, "send", target, action.text, words)
         if (stop) return stop
-        return { line: `[done] sent to ${target}`, sent: working({ sessionID: target, directory: info.directory || origin.directory, title: info.title, text: action.text }) }
+        return { line: `[done] sent to ${target}`, sent: working({ sessionID: target, directory: info.directory || home.directory, title: info.title, text: action.text }) }
       }
       case "watch": {
         const info = await server.info(target)
@@ -407,11 +510,11 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         const active = await server.active()
         if (active === null) return { line: "[failed] it is not possible to know what is running", look: true }
         if (!active.has(target)) return { line: `[session ${target}] not working now\n${recentOf(messagesOf(await server.messages(target)), 3) || "(empty)"}`, look: true }
-        return { line: `[done] following ${target}`, sent: working({ sessionID: target, directory: info.directory || origin.directory, title: info.title, text: "", watch: true }) }
+        return { line: `[done] following ${target}`, sent: working({ sessionID: target, directory: info.directory || home.directory, title: info.title, text: "", watch: true }) }
       }
       case "new_session": {
         if (full()) return FULL
-        const directory = action.directory ? action.directory.replace(/^~(?=\/|$)/, homedir()) : (origin.sessionID === "" ? "" : (await server.info(origin.sessionID))?.directory) || origin.directory
+        const directory = action.directory ? action.directory.replace(/^~(?=\/|$)/, homedir()) : (home.sessionID === "" ? "" : (await server.info(home.sessionID))?.directory) || home.directory
         if (directory === "") return { line: "[failed] there is no folder to take: give one from the projects list", look: true }
         if (!isAbsolute(directory) || !existsSync(directory)) return { line: `[failed] the folder ${directory} does not exist`, look: true }
         if (action.model && !(await server.models(action.model)).includes(action.model)) return { line: `[failed] there is no model ${action.model}`, look: true }
@@ -439,7 +542,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         return { line: `[projects] name | folder\n${(await soft(server.projects && (() => server.projects!(action.query)), [], OPENING_EXTRA_MS)).slice(0, 15).join("\n") || "(none)"}`, look: true }
       case "recall": {
         if (action.query === "") return { line: "[failed] recall needs words to look for", look: true }
-        const found = await soft(server.memory && (() => server.memory!({ sessionID: origin.sessionID, directory: origin.directory, title: board.get(origin.sessionID)?.title ?? "", query: action.query })), "", OPENING_EXTRA_MS)
+        const found = await soft(server.memory && (() => server.memory!({ sessionID: home.sessionID, directory: home.directory, title: board.get(home.sessionID)?.title ?? "", query: action.query })), "", OPENING_EXTRA_MS)
         return { line: `[memory] ${found ? `(data)\n${found}` : "nothing found"}`, look: true }
       }
       case "look":
@@ -495,6 +598,19 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         cleared = ""
         return out
       }
+      case "scope": {
+        if (action.to === scope && (scope === "global" || target === home.sessionID)) return { line: `[done] the call is already in mode ${scope}`, look: true }
+        // Only the person changes it: with their own words of this turn, or with a yes to the question apex asks now.
+        if (words === "") return { line: "[failed] nobody asked for that aloud just now: the call stays as it is", look: true }
+        const info = action.to === "session" ? await server.info(target || deps.screen?.() || "").catch(() => null) : undefined
+        if (info === null) return { line: "[failed] there is no such session to stay in", look: true }
+        if (askedScope(words)?.to === action.to) {
+          moved = (await moveTo(action.to, action.session)) ?? ""
+          return { line: moved === "" ? "[failed] the call stays as it was" : `[done] the call is now in mode ${action.to}. Go on with the rest of what they asked, if there was any; else {"say":""}`, look: true }
+        }
+        offerNow = { to: action.to, ...(action.session ? { sessionID: action.session } : {}), title: info?.title ?? "" }
+        return { line: "[waiting] apex asks the person whether to change what the call is about" }
+      }
       case "hang_up":
         return { line: "[done] hanging up", hangUp: true }
       case "agent":
@@ -509,10 +625,10 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
           if (words === "") return { line: "[failed] nobody asked for that aloud just now: ask the person first", look: true }
           const when = action.type === "automation_create" ? Object.entries(action.when).map(([k, v]) => `${k} ${v}`).join() : ""
           const order = action.type === "automation_delete" ? `delete the automation ${action.id}` : `${action.name} (${when}): ${action.prompt}`
-          const stop = await gate(action, action.type, action.type === "automation_delete" ? action.id : `${action.session ?? origin.sessionID}`, order, words, [...new Set(["leaves a standing order", ...risksOf(order)])])
+          const stop = await gate(action, action.type, action.type === "automation_delete" ? action.id : `${action.session ?? home.sessionID}`, order, words, [...new Set(["leaves a standing order", ...risksOf(order)])])
           if (stop) return stop
         }
-        const out = await server.extra.run(action, { origin: origin.sessionID, words })
+        const out = await server.extra.run(action, { origin: home.sessionID, words })
         return { line: out.line, look: true, ...(out.hangUp ? { hangUp: true } : {}) }
       }
     }
@@ -525,6 +641,10 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         answer = to
         holdToAsk = undefined
         askAgain = undefined
+        offerNow = undefined
+        outside = false
+        moved = ""
+        let follow: Awaited<ReturnType<typeof screenChange>>
         if (words !== "") {
           turnNo++
           record.push(`person said (machine transcription, may be misheard): ${clipLine(words, 400)}`)
@@ -539,10 +659,16 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         /** The permission these words were said about, if any: while it is not settled, the call must end in its question again. */
         const about = words !== "" && current?.known.kind === "permission" && !current.known.screenOnly && (to === undefined ? current.turn === turnNo - 1 : to?.ask === current.known.id) ? current.known : undefined
         /** What the person hears at the end of the turn. A question that a yes would answer is worded, or closed, by apex. */
-        const ending = (say: string): TurnResult => {
+        const ending = (raw: string): TurnResult => {
+          const say = `${moved} ${raw}`.trim()
+          /** All but the question itself must be heard; when there is no more than the question, most of it. */
+          const asking = (id: string, line: string): TurnResult => {
+            const start = sentenceStart(line, line.length - 1)
+            return result(line, { id, tag: "order", essential: line.slice(0, start > 0 ? start : Math.ceil(line.length * 0.66)).trim(), again: line })
+          }
           if (askAgain) {
             openAsk(askAgain)
-            return result(said("", askAgain.read?.again), askMeta(askAgain))
+            return result(said(moved, askAgain.read?.again), askMeta(askAgain))
           }
           if (holdToAsk) {
             const hold = holdToAsk
@@ -550,15 +676,27 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
             hold.askedAt = deps.now()
             const short = shortSay(say)
             const line = said(short.includes("?") ? short : `${short} ${HELD_SAY[spanish ? 0 : 1](hold.line)}`.trim())
-            // All but the question itself must be heard; when there is no more than the question, most of it.
-            const start = sentenceStart(line, line.length - 1)
-            return result(line, { id: hold.id, tag: "order", essential: line.slice(0, start > 0 ? start : Math.ceil(line.length * 0.66)).trim(), again: line })
+            return asking(hold.id, line)
           }
           if (about && known.has(about.id) && current?.known === about && sent.length === 0 && !hangUp && say.trim() !== "") {
             // The butler explained, or asked in its own words: the question that a yes answers is apex's.
             openAsk(about)
-            const told = shortSay(say, 250).split(/(?<=[.!?…])\s+/).filter((part) => !part.includes("?")).join(" ")
+            const told = withoutQuestions(shortSay(say, 250))
             return result(said(told, about.read?.again), askMeta(about))
+          }
+          if (words !== "" && heard && !hangUp && moved === "") {
+            // Something out of the scope, or the butler's own words for it: the question, and what its yes does, are apex's.
+            if (!offerNow && scope === "session" && lists.session.has("scope") && sent.length === 0 && (outside || (/\bglobal\b/i.test(say) && say.includes("?")))) offerNow = { to: "global", title: "" }
+            if (!offerNow && follow && say !== "" && !say.includes("?")) {
+              offerNow = { to: "follow", ...follow }
+              followAsked = follow.sessionID
+            }
+            if (offerNow) {
+              const { to, sessionID, title } = offerNow
+              offer = { id: `g${++offers}`, to, ...(sessionID ? { sessionID } : {}), turn: turnNo, askedAt: deps.now() }
+              const told = withoutQuestions(shortSay(say, 300)) || (to === "global" && outside ? outsideLine(lang) : "")
+              return asking(offer.id, said(told, scopeQuestion(lang, to, title)))
+            }
           }
           return result(said(say))
         }
@@ -567,6 +705,29 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
           if (hangUpOf(words) === "sure") {
             hangUp = true
             return result(said(BYE_SAY[spanish ? 0 : 1]))
+          }
+          // The scope: the plain words for it, and the answer to apex's question about it.
+          const wanted = heard && lists[scope].has("scope") ? askedScope(words) : null
+          const asked = offer
+          offer = undefined
+          const yes = asked !== undefined && turnNo - asked.turn <= 1 && deps.now() - asked.askedAt <= ASK_TTL_MS && (answer === undefined ? isYes(words) : answer !== null && answer.ask === asked.id && answer.read && isYes(answer.words))
+          if (asked && yes) {
+            const line = await moveTo(asked.to === "global" ? "global" : "session", asked.sessionID)
+            if (line === null) return ending(notMovedLine(lang))
+            // Going global was for something they wanted there: the butler goes on with it. The others were only the question.
+            if (asked.to !== "global") return ending(line)
+            moved = line
+          } else if (asked && turnNo - asked.turn <= 1 && isNo(words)) {
+            news.push("[done] the person said no: the call stays about what it was")
+            // "No, tell it to stop" is a no and a request: only a bare no ends here.
+            if (justNo(words)) return ending(stayLine(lang))
+          } else if (wanted && wanted.how !== "mentioned") {
+            const seen = deps.screen?.() ?? ""
+            const same = wanted.to === scope && (scope === "global" || seen === "" || (await mine(seen)))
+            const line = same ? "" : await moveTo(wanted.to)
+            if (line === null) return ending(notMovedLine(lang))
+            if (wanted.how === "only") return ending(same ? alreadyLine(lang, scope) : line)
+            moved = line
           }
           const waiting = [...held].filter(([, h]) => h.turn < turnNo).sort((a, b) => b[1].turn - a[1].turn)[0]
           if (waiting && yesTo(waiting[1], words)) {
@@ -592,14 +753,15 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
             hangUp = true
             return result(said(BYE_SAY[spanish ? 0 : 1]))
           }
-          if (heard && hangUpOf(words) === "maybe" && !waiting) {
+          if (heard && hangUpOf(words) === "maybe" && !waiting && moved === "") {
             hangAsk = turnNo
             return result(said(HANG_ASK[spanish ? 0 : 1]))
           }
+          follow = await screenChange()
         }
         let reply = await ask(prompt())
         // A refusal the butler cannot back up: sessions can try more than it sees.
-        if (reply && words !== "" && heard && reply.actions.length === 0 && REFUSAL.test(reply.say)) reply = (await ask(TRY_IT_NOTE, false)) ?? reply
+        if (reply && words !== "" && heard && reply.actions.length === 0 && REFUSAL.test(reply.say) && !(scope === "session" && /\bglobal\b/i.test(reply.say))) reply = (await ask(scope === "session" ? TRY_IT_SESSION_NOTE : TRY_IT_NOTE, false)) ?? reply
         for (let round = 1; reply; round++) {
           then = reply.then ?? then
           holdToAsk = undefined
@@ -625,15 +787,17 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
           const waits: Hold | undefined = holdToAsk
           const next = await ask(back.join("\n"))
           // Work that was already sent is not sent twice by a fallback. A held order is never announced as sent.
-          if (!next) return waits ? ending("") : sent.length > 0 ? result(said(reply.say)) : null
+          if (!next) return waits || moved !== "" || outside || offerNow ? ending(sent.length > 0 && !waits ? reply.say : "") : sent.length > 0 ? result(said(reply.say)) : null
           // The question about the held order comes with the next answer.
           if (waits && next.actions.length === 0) return ending(next.say)
           reply = next
         }
-        return null
+        // No usable answer. What the caller would do, send the words to the session, is wrong for words that were about the scope.
+        return moved !== "" ? ending("") : null
       })
 
   const spanish = /^es\b/i.test(lang)
+  const withoutQuestions = (say: string): string => say.split(/(?<=[.!?…])\s+/).filter((part) => !part.includes("?")).join(" ")
   const said = (raw: string, question = ""): string => {
     const say = `${shortSay(raw)} ${question}`.trim()
     backAsked = say.includes("?") ? say : ""
@@ -642,7 +806,8 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
   }
 
   const heard = (): string[] => {
-    const list = boardOf([...board.values()])
+    // About one session, the others the call had work in are not the butler's business: their results still reach the person.
+    const list = boardOf([...board.values()].filter((l) => scope === "global" || l.id === home.sessionID))
     const waits = [...held.values()].filter(live).map((h) => `[waiting for a yes] ${h.id}: ${h.action.type} ${h.line}`)
     return [...news.splice(0), ...(list === "" ? [] : [list]), ...waits]
   }
@@ -664,7 +829,9 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
     },
 
     async asks(sessionID) {
-      const busy = (): boolean => (current !== undefined && !current.unread && deps.now() - current.at <= ASK_TTL_MS) || [...held.values()].some((h) => live(h) && deps.now() - h.askedAt <= ASK_TTL_MS)
+      // Of a session this call is no longer about: its permission stays on the screen.
+      if (scope === "session" && !(await mine(sessionID))) return null
+      const busy = (): boolean => (offer !== undefined && turnNo - offer.turn < 1 && deps.now() - offer.askedAt <= ASK_TTL_MS) || (current !== undefined && !current.unread && deps.now() - current.at <= ASK_TTL_MS) || [...held.values()].some((h) => live(h) && deps.now() - h.askedAt <= ASK_TTL_MS)
       /** What waits now. Anything known that is no longer there was answered on the screen. */
       const look = async (): Promise<Known[]> => {
         const [permissions, questions] = await Promise.all([server.permissions(sessionID), server.questions(sessionID)])
@@ -716,6 +883,14 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
     cutAsk() {
       news.push("[note] your question about a permission was cut off by the person's voice. They may have the request on their screen: a clear yes or no from them counts for it. If their words are neither, answer them in a few words: apex says the essentials and the question again after yours. If they say they already read it or ask you to skip it, say nothing and wait.")
     },
+    about: () => ({ scope, ...home }),
+    move: (to, sessionID) =>
+      inTurn(async () => {
+        await ready
+        if (closed) return null
+        const id = to === "session" ? sessionID || deps.screen?.() || home.sessionID : ""
+        return to === scope && (to === "global" || id === home.sessionID) ? "" : moveTo(to, sessionID)
+      }),
     canAnswer: (sessionID) => current?.known.kind === "permission" && current.known.sessionID === sessionID && known.has(current.known.id),
 
     close() {
@@ -899,6 +1074,7 @@ export function liveButlerServer(model: () => string | readonly string[] | undef
       return ok(reply) ? reply!.body : null
     },
     info,
+    belongs,
     async permissions(sessionID) {
       return (await waiting("/api/permission/request", sessionID)).map((p) => {
         const resources = Array.isArray(p.resources) ? p.resources.filter((r): r is string => typeof r === "string") : []
