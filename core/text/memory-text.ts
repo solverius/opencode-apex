@@ -169,6 +169,10 @@ export const PHRASES_ES: Readonly<Record<string, string>> = {
   "source file gone; its entries stay in the wiki": "el archivo original ya no está; lo importado se queda en la memoria",
   "no Claude memory folder for {project} (looked for projects/{slug}/memory)": "no hay memoria de Claude para {project} (se buscó en projects/{slug}/memory)",
   "{slug}: {n} memory files, only the first {max} are read": "{slug}: {n} archivos de memoria; solo se leen los {max} primeros",
+  "{slug}: no existing directory matches this folder name; {rest}": "{slug}: ninguna carpeta de este equipo coincide con ese nombre; {rest}",
+  "{slug}: several directories match this folder name; {rest}": "{slug}: varias carpetas coinciden con ese nombre; {rest}",
+  "imported without a project (project memories go to {place})": "se importa sin proyecto (los recuerdos de proyecto van a {place})",
+  "{key}: the earlier bullet in {path} was edited or removed elsewhere; left as it is and the new text added beside it": "{key}: la línea anterior de {path} se editó o se quitó; se deja así y el texto nuevo se añade al lado",
   // copy and move
   "{path}: a symbolic link, not followed": "{path}: es un enlace simbólico y no se sigue",
   "{path}: no skills folder on the destination": "{path}: el destino no tiene carpeta de habilidades",

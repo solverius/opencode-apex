@@ -15,8 +15,8 @@ import { sayHidden } from "./core/hidden-messages.js"
 import { pluginLog } from "./core/plugin-log.js"
 import { createHostFlags, proposalHash, type ApplyResult, type FlagLine, type HostFlagsMode, type HostFlagsService, type Modules, type View } from "./core/host-flags.js"
 import { openCodeGlobalDir } from "./core/config.js"
-import { personSay, sayN, spoken } from "./core/speaking.js"
-import { EN, ES } from "./core/text/flags-text.js"
+import { personSay, phrase, sayN, spoken } from "./core/speaking.js"
+import { EN, ES, PHRASES_ES } from "./core/text/flags-text.js"
 import { commandText, speaking } from "./core/language.js"
 
 const say = personSay(EN, ES)
@@ -49,12 +49,12 @@ const isPending = (line: FlagLine): boolean => line.status === "will-set" || lin
 
 /** The text of `/apex-flags` (view). Pure. */
 export function renderView(view: View, mode: HostFlagsMode): string {
-  if (view.problem && view.lines.length === 0) return say("problem", { problem: plain(view.problem, 300) })
+  if (view.problem && view.lines.length === 0) return say("problem", { problem: plain(phrase(PHRASES_ES, view.problem), 300) })
   const out = [say("head", { mode, file: plain(view.file, 200) })]
-  if (view.problem) out.push(say("note", { problem: plain(view.problem, 300) }))
+  if (view.problem) out.push(say("note", { problem: plain(phrase(PHRASES_ES, view.problem), 300) }))
   out.push(say("columns"))
   for (const line of view.lines) {
-    out.push(`  ${plain(line.name, 40)} · ${word(line.current)} · ${word(line.wanted)} · ${line.setBy === "" ? "-" : say(line.setBy)} · ${say(line.status)}${line.note ? ` (${plain(line.note, 80)})` : ""} · ${plain(line.reason[spoken()], 160)}`)
+    out.push(`  ${plain(line.name, 40)} · ${word(line.current)} · ${word(line.wanted)} · ${line.setBy === "" ? "-" : say(line.setBy)} · ${say(line.status)}${line.note ? ` (${plain(phrase(PHRASES_ES, line.note), 100)})` : ""} · ${plain(line.reason[spoken()], 160)}`)
   }
   if (view.obsolete.length > 0) out.push(say("obsolete", { list: view.obsolete.map((key) => plain(key, 40)).join(", ") }))
   const pending = view.lines.filter(isPending).length
@@ -66,7 +66,7 @@ export function renderView(view: View, mode: HostFlagsMode): string {
 export function renderResult(result: ApplyResult & { left?: readonly string[] }, verb: "apply" | "undo"): string {
   if (result.code === "nothing") return say(verb === "apply" ? "applyNothing" : "undoNothing")
   if (result.code === "busy") return say("busy")
-  if (!result.written) return say("notWritten", { code: result.code, message: result.message ? `: ${plain(result.message, 240)}` : "" })
+  if (!result.written) return say("notWritten", { code: result.code, message: result.message ? `: ${plain(phrase(PHRASES_ES, result.message), 240)}` : "" })
   const list = result.changes.map((change) => (change.value === undefined ? say("removed", { name: change.name }) : `${change.name} ${word(change.value)}`)).join(", ")
   const left = result.left && result.left.length > 0 ? say("left", { list: result.left.join(", ") }) : ""
   return [say(verb === "apply" ? "written" : "undoneIn", { file: plain(result.file, 200), list, left }), say("backup", { file: plain(result.backup, 200) }), say(verb === "apply" ? "toUndo" : "toApply")].join("\n")

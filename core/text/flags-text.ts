@@ -88,3 +88,24 @@ export const ES: Record<keyof typeof EN, string> = {
   "announce.one": "opciones de OpenCode: hay {count} que conviene cambiar. /apex-flags la muestra; /apex-flags apply la escribe.",
   "announce.other": "opciones de OpenCode: hay {count} que conviene cambiar. /apex-flags las muestra; /apex-flags apply las escribe.",
 }
+
+/** Why a flag is as it is, written in English by core/host-flags.ts; the person reads it through `phrase` (core/speaking.ts). */
+export const PHRASES_ES: Readonly<Record<string, string>> = {
+  "apex cannot tell whether you use it": "apex no puede saber si lo usas",
+  "this OpenCode no longer has the flag": "este OpenCode ya no la tiene",
+  "the OpenCode version is unknown": "no se sabe la versión de OpenCode",
+  "this OpenCode is too old for it": "este OpenCode es demasiado antiguo",
+  "OPENCODE_FLAGS decides": "decide OPENCODE_FLAGS",
+  "the apex module that does this is off": "el módulo de apex que hace esto está apagado",
+  "it needs {flag} on": "necesita que {flag} esté puesta",
+  "it needs {flag}": "necesita que {flag} esté puesta",
+  "this OpenCode no longer has it": "este OpenCode ya no la tiene",
+  "you removed it": "la quitaste tú",
+  "memory store is opencode: apex steps back (no automatic writing, no recall) while this is on": "la memoria está en opencode: mientras esté puesta, apex no escribe ni recuerda por su cuenta",
+  "off already unless someone names it": "está apagada si nadie la nombra",
+  "you undid it; /apex-flags apply sets it again": "la deshiciste; /apex-flags apply la vuelve a poner",
+  "apex wrote flags in {file}; run undo before changing files": "apex escribió opciones en {file}; deshazlas antes de cambiar de archivo",
+  "apex wrote flags in {file}; undo them before the file changes": "apex escribió opciones en {file}; deshazlas antes de cambiar de archivo",
+  "{error}: nothing was touched": "{error}: no se tocó nada",
+  "could not read the config": "no se pudo leer la configuración",
+}
