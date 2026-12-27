@@ -217,7 +217,8 @@ from the last cursor it saw, asking for at most the last hour. A server that nev
 | The daemon's port is taken at start | The daemon takes another port; the plugin sees it on its next check and reloads the MCP config with the new address | Events during the check (up to 10 s) and the reconnect |
 | OpenCode restarts | Automations resume from their saved cursor; the daemon keeps its buffer for the same daemon run | Nothing OpenCode emitted while it was down (it emitted none) |
 | OpenCode unloads a project's plugins (60 minutes idle) | The project's stream closes and the daemon forgets it after the grace. A project that has an active event automation is not unloaded by OpenCode | Nothing: a project with an automation is never unloaded |
-| The daemon cannot start, or runs without the bridge, for two checks in a row | The project falls back to the old stdio process (one per project) and apex says so once | Events during the checks |
+| The daemon cannot start, or runs without the bridge, for two checks in a row (a slow start is one check) | The project falls back to the old stdio process (one per project) and apex says so once. It tries the daemon again after 1 minute, then less often (up to 10), and goes back to it when it answers | Events during the checks and each switch |
+| `apex_daemon stop` | The same as a crash: the next check starts it again. To keep it off, turn off `modules.automations` or use `events.bridge: "process"` | The same window as a restart |
 | `events.bridge: "process"` | The old stdio process from the start, no daemon needed for events | — |
 
 A callback is stored by the daemon until it is read (7 days). Each `callback.received` automation remembers, in its own cursor, the
