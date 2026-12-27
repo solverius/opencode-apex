@@ -177,7 +177,8 @@ export function pageHeaders(nonce?: string): Record<string, string> {
 export function renderPage(page: Pick<Page, "kind" | "title" | "labels" | "fields" | "csrf" | "showSeconds"> & { locale?: Locale; resends?: number }, nonce: string): string {
   const e = escapeHtml
   const locale = page.locale ?? "en"
-  const t = (key: keyof typeof EN, vars?: Vars): string => e(say(locale, key, vars))
+  // Our own words, without markup: not escaped.
+  const t = (key: keyof typeof EN, vars?: Vars): string => say(locale, key, vars)
   const inputs = page.fields
     .map((field) => {
       const attrs = `name="${e(field.key)}" data-field="${e(field.key)}" autocomplete="off" autocapitalize="off" spellcheck="false"${field.required ? " required" : ""}`

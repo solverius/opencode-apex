@@ -7,12 +7,12 @@ import { Effect } from "effect"
 const dir = mkdtempSync(join(tmpdir(), "apex-language-"))
 process.env.XDG_STATE_HOME = dir
 
-const { commandText, languageFile, languageOf, parseLanguageReport, registerLanguage, reportLanguage, resetLanguage, speaking } = await import("../core/language.ts")
-const { phrase, speakIn, spoken } = await import("../core/speaking.ts")
-const { APEX_RPC_DEFINITION, registerCentralRpc } = await import("../core/rpc.ts")
-const { LANGUAGE_RPC_DEFINITION } = await import("../rpc-ui.ts")
-const { localeOf, formatNumber, pinLocale } = await import("../gui/i18n.ts")
-const { apexConfigSchema, isSensitiveConfigPath } = await import("../core/config.ts")
+const { commandText, languageFile, languageOf, parseLanguageReport, registerLanguage, reportLanguage, resetLanguage, speaking } = await import("../core/language")
+const { phrase, speakIn, spoken } = await import("../core/speaking")
+const { APEX_RPC_DEFINITION, registerCentralRpc } = await import("../core/rpc")
+const { LANGUAGE_RPC_DEFINITION } = await import("../rpc-ui")
+const { localeOf, formatNumber, pinLocale } = await import("../gui/i18n")
+const { apexConfigSchema, isSensitiveConfigPath } = await import("../core/config")
 
 let failed = 0
 const check = (name: string, ok: boolean, detail?: unknown) => {
@@ -115,10 +115,10 @@ check("inside a command, the language of its session", speaking(ctx, "ses_w", sp
 check("it follows awaits and timers", (await speaking(ctx, "ses_w", async () => (await new Promise((done) => setTimeout(done, 1)), spoken()))) === "es")
 check("outside, English: tools, timers and logs", spoken() === "en")
 {
-  const { renderPlan, renderPlanForModel } = await import("../core/plan-text.ts")
-  const { settlementModelText, settlementText } = await import("../core/ui-forms.ts")
-  const { tourConfigNotice } = await import("../core/tour-config-form.ts")
-  const { clashNotice, breakerNotice } = await import("../core/advisor-forms.ts")
+  const { renderPlan, renderPlanForModel } = await import("../core/plan-text")
+  const { settlementModelText, settlementText } = await import("../core/ui-forms")
+  const { tourConfigNotice } = await import("../core/tour-config-form")
+  const { clashNotice, breakerNotice } = await import("../core/advisor-forms")
   const plan = { goal: "G", version: 1, active: true, steps: [{ id: 1, title: "A", status: "pending" }, { id: 2, title: "B", status: "pending", dependsOn: [1] }] } as never
   const both = speakIn("es", () => ({
     plan: [renderPlan(plan), renderPlanForModel(plan)],

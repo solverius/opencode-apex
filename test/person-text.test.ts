@@ -47,9 +47,9 @@ for (const file of tables) {
 
 console.log("## fixed phrases of the config loader")
 {
-  const { PHRASES_ES } = await import("../core/text/config-text.ts")
-  const { RISKY_REPOSITORY_PATHS } = await import("../core/project-config.ts")
-  const { phrase, speakIn } = await import("../core/speaking.ts")
+  const { PHRASES_ES } = await import("../core/text/config-text")
+  const { RISKY_REPOSITORY_PATHS } = await import("../core/project-config")
+  const { phrase, speakIn } = await import("../core/speaking")
   const labels = [...code.get("core/config.ts")!.matchAll(/\blabel: "([^"]+)"/g)].map((match) => match[1]!)
   const reasons = [...code.get("core/config.ts")!.matchAll(/\breason: (["'])(.+?)\1 ?\}/g)].map((match) => match[2]!)
   const missing = [...labels, ...reasons, ...RISKY_REPOSITORY_PATHS.map((item) => item.why)].filter((text) => !(text in PHRASES_ES))
@@ -59,7 +59,7 @@ console.log("## fixed phrases of the config loader")
 
 console.log("## commands")
 {
-  const { EN } = await import("../core/text/commands-text.ts")
+  const { EN } = await import("../core/text/commands-text")
   // Blocks that register a command: up to its `execute`.
   const loose: string[] = []
   const used = new Set<string>()
