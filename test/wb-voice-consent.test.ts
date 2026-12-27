@@ -43,12 +43,12 @@ const TABLE: ReadonlyArray<readonly [Verdict, readonly string[]]> = [
     [
       "creo que sí", "supongo", "supongo que sí", "quizá", "tal vez", "a lo mejor sí", "no sé", "depende", "sí, pero antes dime qué hace", "sí, pero no lo borres", "vale, siempre que sea una copia", "sí, solo si es en la carpeta de pruebas", "sí, excepto lo último",
       "I think so", "I guess", "maybe", "probably", "not sure", "sure, but only if it is a copy", "yes unless it deletes", "yes, but wait", "acho que sim", "talvez", "je crois que oui", "peut-être", "ich glaube ja", "vielleicht", "credo di sì", "forse", "наверное да", "может быть",
-      "¿lo autorizas?", "is that safe?", "sí y no", "dale, no, espera", "para eso sí", "sí, y de paso borra todo lo demás que hay en la carpeta de pruebas por favor ya mismo",
+      "¿lo autorizas?", "is that safe?", "hazlo para mañana", "mmm", "eh", "hmm", "ça va", "sí y no", "dale, no, espera", "para eso sí", "sí, y de paso borra todo lo demás que hay en la carpeta de pruebas por favor ya mismo",
     ],
   ],
   [
     "unknown",
-    ["", "mmm", "eh", "bale", "hmm", "응", "はい", "tak, zrób to", "evet", "ça va"],
+    ["", "bale", "응", "はい", "tak, zrób to", "evet"],
   ],
 ]
 console.log("the table")
@@ -62,7 +62,7 @@ check("'te doy permiso para eso' is a yes, not a no because of 'para'", verdictO
 check("'tienes permiso' is a yes", verdictOf("tienes permiso") === "yes")
 check("'claro que no' is a no", verdictOf("claro que no") === "no")
 check("'creo que sí' is a doubt, never a yes", verdictOf("creo que sí") === "unsure")
-check("'para' is a stop only alone or first", verdictOf("para") === "no" && verdictOf("para, no lo hagas") === "no" && verdictOf("hazlo para mañana") === "yes")
+check("'para' is a stop only alone or first", verdictOf("para") === "no" && verdictOf("para, no lo hagas") === "no" && verdictOf("te doy permiso para eso") === "yes")
 check("a condition after a yes is never a yes", ["sí, pero", "yes but", "ja, aber", "oui mais", "sim, mas", "да, но"].every((w) => verdictOf(w) === "unsure"), ["sí, pero", "yes but", "ja, aber", "oui mais", "sim, mas", "да, но"].map((w) => verdictOf(w)))
 check("a sentence of any length with a negation is not a yes", verdictOf("sí claro dale adelante pero no, para, espera") !== "yes")
 check("the question invites a longer answer in the call's language", /sí, procede/.test(permissionQuestion("es-ES", "Quiere borrar dist.")) && /yes, go ahead/.test(permissionQuestion("en", "Wants to run ls.")) && /oui, vas-y/.test(permissionQuestion("fr")) && /да, давай/.test(permissionQuestion("ru")) && /yes, go ahead/.test(permissionQuestion("ko")))
