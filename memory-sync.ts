@@ -207,7 +207,7 @@ export function register(ctx: Plugin.Context, options: MemorySyncOptions): Effec
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "memory-sync",
-        description: "Sync apex memory with its git repository [now|status|force]",
+        description: commandText(ctx, "memory-sync"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)

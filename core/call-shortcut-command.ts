@@ -63,7 +63,7 @@ export function registerCallShortcut(ctx: Plugin.Context, options: { directory: 
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-call-shortcut",
-        description: `Set a global keyboard shortcut for the voice call [install [keys] | remove | status] (default ${DEFAULT_KEYS})`,
+        description: commandText(ctx, "apex-call-shortcut"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)

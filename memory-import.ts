@@ -166,7 +166,7 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-memory-import",
-        description: "Import Claude Code memories into apex memory [claude [--project <dir>] [--dry-run] | claude --undo]",
+        description: commandText(ctx, "apex-memory-import"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)
@@ -185,7 +185,7 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-memory-store",
-        description: "Where apex memory lives: status, move to OpenCode's folder or back [status | move opencode|apex [--dry-run] | back | undo]",
+        description: commandText(ctx, "apex-memory-store"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)

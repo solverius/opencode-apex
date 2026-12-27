@@ -92,6 +92,11 @@ import { defaultStateFile, readState } from "./core/model-tiers.js"
 import { reloadSwarmModels, swarmUsedTiers, tierCandidates } from "./swarm.js"
 import { homedir } from "node:os"
 import { createShellLive } from "./core/shell-live-ctx.js"
+import { personSay, sayN } from "./core/speaking.js"
+import { EN, ES } from "./core/text/plan-text.js"
+import { commandText, speaking } from "./core/language.js"
+
+const say = personSay(EN, ES)
 
 /**
  * OpenCode runs each RPC handler's return value as an Effect. The settings handlers (core/settings-rpc.ts) are
@@ -156,24 +161,24 @@ function credLogged(method: "claim" | "release", input: { requestID?: unknown } 
 
 /** Pide el formulario de aprobación de la raíz de `sessionID` y deja la ficha pendiente. */
 async function requestApproval(ctx: Plugin.Context, sessionID: string, formsOn: boolean): Promise<string> {
-  if (!formsOn) return "[apex · plan] Forms are off (ui.forms: false). Use /apex-plan and answer in text."
+  if (!formsOn) return say("formsOff")
   const directory = ctx.location?.directory ?? process.cwd()
   const rootID = await resolveRootSessionID(ctx, sessionID)
   const record = readRecord(rootID)
   const plan = record.plan as PlanState | undefined
-  if (!plan?.active) return "[apex · plan] No active plan in this task."
+  if (!plan?.active) return say("noActive")
 
   const open = pendingPlanForms(parcelOf(record.ui))
   if (open.length > 0) {
-    return `[apex · plan] Approval form ${open[0]?.formID} is still unanswered. Answer or cancel it in the UI.`
+    return say("formOpen", { id: open[0]?.formID ?? "" })
   }
 
   const built = planApprovalDraft(plan, redact)
-  if (!built) return "[apex · plan] No pending steps to approve."
+  if (!built) return say("noPending")
 
   const formID = await createForm(serverJson(directory), rootID, built.draft)
   if (!formID) {
-    return "[apex · plan] Could not open the form (OpenCode server unreachable?). Use /apex-plan and continue in text."
+    return say("formFailed")
   }
 
   const form: PendingForm = {
@@ -187,7 +192,7 @@ async function requestApproval(ctx: Plugin.Context, sessionID: string, formsOn: 
     offered: built.offered,
   }
   commitRecord(rootID, (current) => ({ ...current, ui: addForm(parcelOf(current.ui), form) }))
-  return `[apex · plan] Asked you to approve ${built.offered.length} pending steps in a form. If you cancel or ignore it, the plan stays as is.`
+  return sayN(say, "asked", built.offered.length)
 }
 
 /**
@@ -205,7 +210,7 @@ export async function requestTourConfig(
   const open = pendingForms(parcelOf(readRecord(rootID).ui)).filter((form) => form.kind === TOUR_CONFIG_KIND)
   if (open.length > 0) return `[apex · tour] Setup form ${open[0]?.formID} is still unanswered. Answer or cancel it in the UI.`
 
-  const formID = await createForm(serverJson(directory), rootID, tourConfigDraft(input.modules, input.decisive, input.autonomy))
+  const formID = await createForm(serverJson(directory), rootID, speaking(ctx, rootID, () => tourConfigDraft(input.modules, input.decisive, input.autonomy)))
   if (!formID) return "[apex · tour] Could not open the form (OpenCode server unreachable?). Continue in text."
 
   const form: PendingForm = {
@@ -251,7 +256,7 @@ function settle(rootID: string, formID: string, outcome: Outcome, now: number = 
  * Form result: the person sees it as a hidden message (their own answer's reply); the agent wakes on the synthetic
  * (`resume: true`) to report it. Both are needed: the UI does not paint a synthetic's text. Best-effort.
  */
-async function say(ctx: Plugin.Context, sessionID: string, text: Settled): Promise<void> {
+async function deliver(ctx: Plugin.Context, sessionID: string, text: Settled): Promise<void> {
   await sayHidden(ctx, sessionID, text.person)
   try {
     await Effect.runPromise(
@@ -288,7 +293,7 @@ async function settleAdvisor(ctx: Plugin.Context, rootID: string, form: PendingF
       const choice = parseChoice<ClashChoice>(outcome.answer, ["continue", "wait", "card"])
       if (!choice) return
       const card = choice === "card" ? cardOf(String(settled.offered[0] ?? ""), rootID) : ""
-      const notice = clashNotice(choice, settled.detail ?? "the same resources", card)
+      const notice = clashNotice(choice, settled.detail, card)
       await sayHidden(ctx, rootID, notice.person)
       if (choice !== "card") await sendNote(ctx, rootID, { kind: "parallel", text: notice.model, mode: "next-turn" })
       return
@@ -301,7 +306,7 @@ async function settleAdvisor(ctx: Plugin.Context, rootID: string, form: PendingF
       resetAdvisorBreaker()
     }
     if (choice === "off") muteAdvisorFor(rootID)
-    const notice = breakerNotice(choice, settled.detail ?? "later")
+    const notice = breakerNotice(choice, settled.detail)
     await sayHidden(ctx, rootID, notice.person)
     await sendNote(ctx, rootID, { kind: "advisor", text: notice.model, mode: "next-turn" })
   } catch (error) {
@@ -338,10 +343,14 @@ async function settleTourConfig(ctx: Plugin.Context, rootID: string, form: Pendi
 
 /** Aplica el resultado de un formulario de apex a su raíz, según su tipo (plan, advisor o tour). */
 async function applyOutcome(ctx: Plugin.Context, rootID: string, form: PendingForm, outcome: Outcome): Promise<void> {
+  return speaking(ctx, rootID, () => settleOutcome(ctx, rootID, form, outcome))
+}
+
+async function settleOutcome(ctx: Plugin.Context, rootID: string, form: PendingForm, outcome: Outcome): Promise<void> {
   if (form.kind === TOUR_CONFIG_KIND) return settleTourConfig(ctx, rootID, form, outcome)
   if (form.kind !== PLAN_APPROVAL_KIND) return settleAdvisor(ctx, rootID, form, outcome)
   const text = settle(rootID, form.formID, outcome)
-  if (text) await say(ctx, rootID, text)
+  if (text) await deliver(ctx, rootID, text)
 }
 
 /** `form.replied` / `form.cancelled` de un formulario de apex. Los de otros plugins se ignoran. */
@@ -630,17 +639,17 @@ export function register(
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-plan-approve",
-        description: "Approve the plan's pending steps in a form (uncheck any you do not want)",
+        description: commandText(ctx, "apex-plan-approve"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)
-            const text = yield* Effect.promise(() => requestApproval(ctx, sessionID, formsOn))
+            const text = yield* Effect.promise(() => speaking(ctx, sessionID, () => requestApproval(ctx, sessionID, formsOn)))
             // Enlace al panel del plan de la raíz (ui.panel.backend); sin plan activo, sin enlace.
             const rootID = yield* Effect.promise(() => resolveRootSessionID(ctx, sessionID))
             const plan = readRecord(rootID).plan as PlanState | undefined
-            const url = panel && plan?.active ? yield* Effect.promise(() => planPanelLink(panel, rootID, plan)) : null
+            const url = panel && plan?.active ? yield* Effect.promise(() => speaking(ctx, sessionID, () => planPanelLink(panel, rootID, plan))) : null
             // Respuesta de comando solo para la persona (core/hidden-messages.ts): sin turno del modelo.
-            yield* Effect.promise(() => sayHidden(ctx, sessionID, appendPanelLine(text, url)))
+            yield* Effect.promise(() => sayHidden(ctx, sessionID, speaking(ctx, sessionID, () => appendPanelLine(text, url))))
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.sync(() => console.error(`[apex.ui] /apex-plan-approve failed: ${String(cause)}`)),

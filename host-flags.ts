@@ -15,6 +15,11 @@ import { sayHidden } from "./core/hidden-messages.js"
 import { pluginLog } from "./core/plugin-log.js"
 import { createHostFlags, proposalHash, type ApplyResult, type FlagLine, type HostFlagsMode, type HostFlagsService, type Modules, type View } from "./core/host-flags.js"
 import { openCodeGlobalDir } from "./core/config.js"
+import { personSay, sayN, spoken } from "./core/speaking.js"
+import { EN, ES } from "./core/text/flags-text.js"
+import { commandText, speaking } from "./core/language.js"
+
+const say = personSay(EN, ES)
 
 /** The subset of the loaded config the module reads. */
 export interface HostFlagsConfigInput {
@@ -38,53 +43,33 @@ export function hostFlagModules(config: HostFlagsConfigInput, idleCompactDefault
   }
 }
 
-const SHOWN: Record<FlagLine["status"], string> = {
-  "will-set": "to set",
-  "will-update": "to update",
-  "will-remove": "to remove",
-  ok: "set",
-  "yours-same": "as wanted",
-  "yours-differs": "kept (yours)",
-  env: "environment",
-  "module-off": "untouched",
-  "default-off": "already off",
-  unsupported: "not here",
-  "not-proposed": "not proposed",
-  "needs-other": "waits",
-  undone: "undone (yours)",
-}
-
 const plain = (text: unknown, max = 160) => String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max)
-const word = (value: boolean | undefined) => (value === undefined ? "unset" : value ? "on" : "off")
-const WHO: Record<FlagLine["setBy"], string> = { you: "you", apex: "apex", environment: "environment", "": "-" }
+const word = (value: boolean | undefined) => say(value === undefined ? "unset" : value ? "on" : "off")
+const isPending = (line: FlagLine): boolean => line.status === "will-set" || line.status === "will-update" || line.status === "will-remove"
 
 /** The text of `/apex-flags` (view). Pure. */
 export function renderView(view: View, mode: HostFlagsMode): string {
-  if (view.problem && view.lines.length === 0) return `apex flags: ${plain(view.problem, 300)}`
-  const out = [`apex flags · mode ${mode} · file ${plain(view.file, 200)}`]
-  if (view.problem) out.push(`  note: ${plain(view.problem, 300)}`)
-  out.push("flag · now · recommended · set by · what happens · why")
+  if (view.problem && view.lines.length === 0) return say("problem", { problem: plain(view.problem, 300) })
+  const out = [say("head", { mode, file: plain(view.file, 200) })]
+  if (view.problem) out.push(say("note", { problem: plain(view.problem, 300) }))
+  out.push(say("columns"))
   for (const line of view.lines) {
-    out.push(`  ${plain(line.name, 40)} · ${word(line.current)} · ${word(line.wanted)} · ${WHO[line.setBy]} · ${SHOWN[line.status]}${line.note ? ` (${plain(line.note, 80)})` : ""} · ${plain(line.reason.en, 120)}`)
+    out.push(`  ${plain(line.name, 40)} · ${word(line.current)} · ${word(line.wanted)} · ${line.setBy === "" ? "-" : say(line.setBy)} · ${say(line.status)}${line.note ? ` (${plain(line.note, 80)})` : ""} · ${plain(line.reason[spoken()], 160)}`)
   }
-  if (view.obsolete.length > 0) out.push(`Obsolete in your file (this OpenCode ignores or rejects them; apex does not delete them): ${view.obsolete.map((key) => plain(key, 40)).join(", ")}`)
-  const pending = view.lines.filter((line) => line.status === "will-set" || line.status === "will-update" || line.status === "will-remove").length
-  out.push(pending > 0 ? `${pending} change${pending === 1 ? "" : "s"} pending: /apex-flags apply writes them in one go (backup next to the file). /apex-flags undo gives back what apex wrote.` : "Nothing to change.")
+  if (view.obsolete.length > 0) out.push(say("obsolete", { list: view.obsolete.map((key) => plain(key, 40)).join(", ") }))
+  const pending = view.lines.filter(isPending).length
+  out.push(pending > 0 ? sayN(say, "pending", pending) : say("nothing"))
   return out.join("\n")
 }
 
 /** What a write did, for the person. Pure. */
 export function renderResult(result: ApplyResult & { left?: readonly string[] }, verb: "apply" | "undo"): string {
-  if (result.code === "nothing") return verb === "apply" ? "apex flags: nothing to change." : "apex flags: apex has written no flags (or they are already back)."
-  if (result.code === "busy") return "apex flags: a session is working; waiting for it to finish."
-  if (!result.written) return `apex flags: not written (${result.code})${result.message ? `: ${plain(result.message, 240)}` : ""}. Your file was not touched.`
-  const list = result.changes.map((change) => (change.value === undefined ? `${change.name} removed` : `${change.name} ${change.value ? "on" : "off"}`)).join(", ")
-  const left = result.left && result.left.length > 0 ? ` Left as you changed them: ${result.left.join(", ")}.` : ""
-  return [
-    `apex flags: ${verb === "apply" ? "written" : "undone"} in ${plain(result.file, 200)}: ${list}.${left}`,
-    `Copy of the file before the change: ${plain(result.backup, 200)}. OpenCode reloads its config by itself.`,
-    verb === "apply" ? "To go back: /apex-flags undo." : "Apex does not set them again by itself: /apex-flags apply does.",
-  ].filter(Boolean).join("\n")
+  if (result.code === "nothing") return say(verb === "apply" ? "applyNothing" : "undoNothing")
+  if (result.code === "busy") return say("busy")
+  if (!result.written) return say("notWritten", { code: result.code, message: result.message ? `: ${plain(result.message, 240)}` : "" })
+  const list = result.changes.map((change) => (change.value === undefined ? say("removed", { name: change.name }) : `${change.name} ${word(change.value)}`)).join(", ")
+  const left = result.left && result.left.length > 0 ? say("left", { list: result.left.join(", ") }) : ""
+  return [say(verb === "apply" ? "written" : "undoneIn", { file: plain(result.file, 200), list, left }), say("backup", { file: plain(result.backup, 200) }), say(verb === "apply" ? "toUndo" : "toApply")].join("\n")
 }
 
 const BUSY = Symbol.for("apex.hostFlags.busy.v1")
@@ -131,17 +116,17 @@ export function register(ctx: Plugin.Context, input: HostFlagsRegisterInput): Ef
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-flags",
-        description: "Show, apply or undo the OpenCode flags apex recommends [view|apply|undo]",
+        description: commandText(ctx, "apex-flags"),
         execute: (command) =>
           Effect.gen(function* () {
             const action = commandArgument(command.prompt, "apex-flags").split(/\s+/)[0] || "view"
-            const text = yield* Effect.promise(async () => {
-              if (mode === "off") return 'apex flags: off. Set hostFlags.mode to "suggest" (shows differences, writes when you run /apex-flags apply) or "manage" (applies by itself).'
+            const text = yield* Effect.promise(() => speaking(ctx, String(command.sessionID), async () => {
+              if (mode === "off") return say("modeOff")
               if (action === "apply") return renderResult(await service.apply(), "apply")
               if (action === "undo") return renderResult(await service.undo(), "undo")
-              if (action !== "view") return "Usage: /apex-flags [view|apply|undo]"
+              if (action !== "view") return say("usage")
               return renderView(await service.view(), mode)
-            })
+            }))
             yield* Effect.promise(() => sayHidden(ctx, String(command.sessionID), text))
           }).pipe(Effect.catchCause((cause) => Effect.sync(() => console.error(`[apex.flags] /apex-flags failed: ${String(cause)}`)))),
       })
@@ -173,16 +158,16 @@ export function register(ctx: Plugin.Context, input: HostFlagsRegisterInput): Ef
       try {
         if (mode === "manage") {
           const result = await service.apply({ automatic: true })
-          if (result.written) await sayHidden(ctx, sessionID, renderResult(result, "apply"))
+          if (result.written) await sayHidden(ctx, sessionID, speaking(ctx, sessionID, () => renderResult(result, "apply")))
           else if (result.code !== "nothing" && result.code !== "busy") pluginLog("info", `[apex.flags] not written (${result.code})`)
           return
         }
         const view = await service.view()
-        const pending = view.lines.filter((line) => line.status === "will-set" || line.status === "will-update" || line.status === "will-remove")
+        const pending = view.lines.filter(isPending)
         if (pending.length === 0) return
         const hash = proposalHash(pending.map((line) => ({ name: line.name, value: line.status === "will-remove" ? undefined : line.wanted })))
         if (await service.announced(hash)) return
-        await sayHidden(ctx, sessionID, `apex flags: ${pending.length} OpenCode flag${pending.length === 1 ? "" : "s"} could be set. /apex-flags shows them; /apex-flags apply writes them.`)
+        await sayHidden(ctx, sessionID, speaking(ctx, sessionID, () => sayN(say, "announce", pending.length)))
       } catch (error) {
         pluginLog("warn", `[apex.flags] check failed: ${error instanceof Error ? error.message : String(error)}`)
       }

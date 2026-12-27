@@ -287,7 +287,7 @@ export function register(
     yield* ctx.command.transform((editor) => {
       editor.add({
         name: "apex-tour",
-        description: "Take a tour of apex: what it did for you, live demos, what is new [redact]",
+        description: commandText(ctx, "apex-tour"),
         execute: (input) =>
           Effect.gen(function* () {
             const sessionID = String(input.sessionID)

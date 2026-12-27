@@ -18,11 +18,12 @@ import { dirname, join } from "node:path"
 import { Effect } from "effect"
 import type { Scope } from "effect"
 import type { Plugin } from "@opencode/plugin/effect"
-import { localeOf, type Locale } from "../gui/i18n.js"
+import { localeOf, makeSay, type Locale } from "../gui/i18n.js"
 import { hostHas } from "./compat.js"
 import { pluginLog } from "./plugin-log.js"
 import { stateDirectory } from "./server-endpoint.js"
 import { speakIn } from "./speaking.js"
+import { EN as COMMANDS_EN, ES as COMMANDS_ES, type CommandName } from "./text/commands-text.js"
 
 export type { Locale }
 
@@ -153,6 +154,10 @@ export function languageOf(ctx: object, sessionID?: string): Locale {
 export function speaking<T>(ctx: object, sessionID: string | undefined, body: () => T): T {
   return speakIn(languageOf(ctx, sessionID), body)
 }
+
+const commandSay = makeSay<CommandName>(COMMANDS_EN, COMMANDS_ES)
+/** The description of a slash command. Called inside `ctx.command.transform`, which OpenCode runs again on `command.reload()`. */
+export const commandText = (ctx: object, name: CommandName): string => commandSay(languageOf(ctx), name)
 
 /** Records this instance's `language` and, when the language of the server changes, has OpenCode read the command descriptions again. */
 export function registerLanguage(ctx: Plugin.Context, fixed: Locale | undefined): Effect.Effect<void, never, Scope.Scope> {
