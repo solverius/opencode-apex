@@ -131,6 +131,7 @@ export const CODE_WORD: Readonly<Record<string, CallWord>> = {
   "no-session": "noSession",
   failed: "failed",
   helper: "helper",
+  runtime: "helper",
   unreachable: "unreachable",
   credential: "credential",
   "lost-server": "lostServer",
