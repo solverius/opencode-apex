@@ -23,7 +23,7 @@ import { memoryText, type MemoryLang } from "./core/memory-move-text.js"
 import { defaultWikiDir } from "./core/learn-librarian.js"
 import { learnDirectory } from "./core/learn-store.js"
 import { createHostFlag } from "./core/host-flag.js"
-import { liveDir } from "./core/memory-home.js"
+import { liveDir, liveStore } from "./core/memory-home.js"
 import { join } from "node:path"
 
 export interface MemoryImportOptions {
@@ -201,8 +201,9 @@ export function register(ctx: Plugin.Context, options: MemoryImportOptions): Eff
       })
     })
 
+    // Where the memory is, asked at every tick: it can move while this process runs.
     // No second writer: with OpenCode's home_memory on, the automatic imports below do not run.
-    const writersBlocked = async (): Promise<boolean> => options.homeStore !== undefined && (await homeMemory()) === "on"
+    const writersBlocked = async (): Promise<boolean> => liveStore(options.homeStore ? "opencode" : "apex", options.stateBase) === "opencode" && (await homeMemory()) === "on"
 
     // Ingest of memory.sources: bounded ticks (two files at most), after the startup, one owner per process.
     if ((options.sources ?? []).some((s) => s.mode === "ingest") && ingestCell().owner === undefined) {

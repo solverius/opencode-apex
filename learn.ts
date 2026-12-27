@@ -115,12 +115,13 @@ import { promoteSkill } from "./core/learn-promote.js"
 import { cronMatches, parseCron } from "./core/cron.js"
 import { configDirectory } from "./core/server-endpoint.js"
 import { isProjectless, personalSkillsDir, usableProjectId } from "./core/project-config.js"
-import { liveDir, isRetired } from "./core/memory-home.js"
+import { liveDir, liveSkills, liveStore, readPointer } from "./core/memory-home.js"
 import { createHostFlag } from "./core/host-flag.js"
 import { pluginLog } from "./core/plugin-log.js"
 import { scanProposal } from "./core/learn-scan.js"
 import {
   defaultWikiDir,
+  followLibrarianWiki,
   ensureLibrarianAgent,
   applyLibrarianModel,
   getOrCreateLibrarianSession,
@@ -436,6 +437,8 @@ export function createLearnController(deps: LearnDeps): LearnController {
   const wiki: WikiSettings = { get dir() { return liveDir(wikiSource.dir) }, get apply() { return wikiSource.apply } }
   const cell: ConsolidateCell = deps.consolidation ?? defaultConsolidateCell()
   const promoteDir = deps.promoteDir ?? join(configDirectory(), "skills")
+  /** Where the learned skills are now (a move can change it while this process runs). */
+  const skills = () => liveSkills(join(dir, "skills"), deps.opencodeSkillsDir)
 
   /** Vuelve a leer la lista de propuestas (siempre fresca: hay varias instancias). */
   const all = (): StoredProposal[] => readProposals(dir)
@@ -782,7 +785,7 @@ export function createLearnController(deps: LearnDeps): LearnController {
 
     async pin(args, pinned) {
       const id = args.trim().split(/\s+/)[0] ?? ""
-      if (!isLearnedSkillId(id) || !existsSync(learnedSkillPath(dir, id))) return `[apex · learn] No learned skill ${id || "(empty)"}.`
+      if (!isLearnedSkillId(id) || !existsSync(join(skills().dir, id, "SKILL.md"))) return `[apex · learn] No learned skill ${id || "(empty)"}.`
       setPinned(dir, id, pinned, deps.now())
       await deps.reloadSkills()
       return pinned
@@ -793,7 +796,7 @@ export function createLearnController(deps: LearnDeps): LearnController {
     async promote(args) {
       const parts = args.trim().split(/\s+/).filter(Boolean)
       const id = parts.find((part) => part !== "--force") ?? ""
-      const result = promoteSkill({ learnDir: dir, promoteDir, id, force: parts.includes("--force"), now: deps.now() })
+      const result = promoteSkill({ learnDir: dir, skillsDir: skills().dir, promoteDir, id, force: parts.includes("--force"), now: deps.now() })
       if (!result.ok) return `[apex · learn] ${result.error}.`
       return `[apex · learn] ${id} ${result.created ? "promoted" : "replaced"} at ${result.path}${result.backup ? ` (previous copy: ${result.backup})` : ""}.`
     },
@@ -1115,8 +1118,9 @@ export function createLearnController(deps: LearnDeps): LearnController {
           return { status: "discarded", text: { person: `skill not written (its project folder is unavailable): ${item.title}`, model: `skill not written (its project folder is unavailable): ${item.title}` } }
         }
       }
-      const toOpencode = skillsRoot === undefined && deps.opencodeSkillsDir !== undefined
-      const written = writeLearnedSkill(dir, { proposalID: item.id, id, description: item.title, body: item.body }, now, skillsRoot ?? deps.opencodeSkillsDir, toOpencode)
+      const live = skills()
+      const toOpencode = skillsRoot === undefined && live.store === "opencode"
+      const written = writeLearnedSkill(dir, { proposalID: item.id, id, description: item.title, body: item.body }, now, skillsRoot ?? live.dir, toOpencode)
       const where = skillsRoot ? " in the project's own skills" : ""
       return {
         status: "applied",
@@ -1207,10 +1211,11 @@ export function registerLearn(
     yield* ctx.skill.transform((editor) => {
       try {
         const archived = archivedSkillIds(learnDirectory())
+        const live = liveSkills(join(learnDirectory(), "skills"), options.opencodeSkillsDir)
         // A store memory moved away from is a backup: its skills are not loaded (a rollback would bring them back).
-        for (const skill of isRetired(join(learnDirectory(), "skills", "learned-x")) ? [] : loadLearnedSkills(learnDirectory(), archived)) {
+        for (const skill of live.store === "opencode" && readPointer() ? [] : loadLearnedSkills(learnDirectory(), archived)) {
           // memory.store opencode: OpenCode loads its own skills folder; a skill that is also there is not loaded twice.
-          if (options.opencodeSkillsDir && existsSync(join(options.opencodeSkillsDir, skill.id, "SKILL.md"))) continue
+          if (live.store === "opencode" && existsSync(join(live.dir, skill.id, "SKILL.md"))) continue
           editor.add(skill as never)
         }
         if (projectSkills && !overlayOn) {
@@ -1406,8 +1411,9 @@ export function liveLearnDeps(
     ...(helpers.wiki ? { wiki: helpers.wiki } : {}),
     ...(helpers.nightly !== undefined ? { nightly: helpers.nightly } : {}),
     ...(helpers.opencodeSkillsDir ? { opencodeSkillsDir: helpers.opencodeSkillsDir } : {}),
-    // Only when both write in the same folder: with apex's own store, learning goes on as before 2.4.16.
-    ...(helpers.opencodeSkillsDir ? { writersBlocked: async () => (await homeMemoryFlag()) === "on" } : {}),
+    // Only when both write in the same folder: with apex's own store, learning goes on as before 2.4.16. Asked at every use: the
+    // memory can move while this process runs.
+    writersBlocked: async () => liveStore(helpers.opencodeSkillsDir ? "opencode" : "apex") === "opencode" && (await homeMemoryFlag()) === "on",
     ...(helpers.daily
       ? {
           daily: {
@@ -1445,6 +1451,7 @@ export function liveLearnDeps(
     busy: helpers.busy,
     promptLibrarian: async (text, send) => {
       try {
+        await followLibrarianWiki(ctx).catch((error: unknown) => console.warn(`[apex.learn] librarian not told the memory moved: ${String(error)}`))
         const librarian = await getOrCreateLibrarianSession(ctx, helpers.location, {
           pass: send.pass,
           rotateAfterPasses: helpers.rotateAfterPasses,

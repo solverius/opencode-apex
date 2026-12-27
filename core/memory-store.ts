@@ -71,7 +71,7 @@ export interface MigrationReport {
 
 const sha = (text: string | Buffer): string => createHash("sha256").update(text).digest("hex")
 
-function listFiles(dir: string, ext: RegExp, depth = 0): string[] {
+function listFiles(dir: string, ext: RegExp, links: string[], depth = 0): string[] {
   let names: string[]
   try {
     names = readdirSync(dir).sort()
@@ -84,9 +84,12 @@ function listFiles(dir: string, ext: RegExp, depth = 0): string[] {
     const full = join(dir, name)
     try {
       const info = lstatSync(full)
-      if (info.isSymbolicLink()) continue
+      if (info.isSymbolicLink()) {
+        links.push(full)
+        continue
+      }
       if (info.isDirectory()) {
-        if (depth < 2) out.push(...listFiles(full, ext, depth + 1).map((f) => join(name, f)))
+        if (depth < 2) out.push(...listFiles(full, ext, links, depth + 1).map((f) => join(name, f)))
       } else if (ext.test(name)) out.push(name)
     } catch {
       // gone while listing
@@ -95,14 +98,16 @@ function listFiles(dir: string, ext: RegExp, depth = 0): string[] {
   return out
 }
 
-/** Files to copy, relative to each side's root: `wiki/<rel>` and `skill/<id>/SKILL.md`. */
-function sources(side: MigrationSide): { kind: "wiki" | "skill"; rel: string; abs: string }[] {
+/** Files to copy, relative to each side's root: `wiki/<rel>` and `skill/<id>/SKILL.md`. `links`: what is left out for being a link. */
+function sources(side: MigrationSide, links: string[]): { kind: "wiki" | "skill"; rel: string; abs: string }[] {
   const out: { kind: "wiki" | "skill"; rel: string; abs: string }[] = []
-  for (const rel of listFiles(join(side.wikiDir, "entities"), /\.md$/)) out.push({ kind: "wiki", rel: join("entities", rel), abs: join(side.wikiDir, "entities", rel) })
-  for (const rel of listFiles(join(side.wikiDir, "log"), /\.md$/)) out.push({ kind: "wiki", rel: join("log", rel), abs: join(side.wikiDir, "log", rel) })
+  for (const rel of listFiles(join(side.wikiDir, "entities"), /\.md$/, links)) out.push({ kind: "wiki", rel: join("entities", rel), abs: join(side.wikiDir, "entities", rel) })
+  for (const rel of listFiles(join(side.wikiDir, "log"), /\.md$/, links)) out.push({ kind: "wiki", rel: join("log", rel), abs: join(side.wikiDir, "log", rel) })
   if (existsSync(join(side.wikiDir, "orders.json"))) out.push({ kind: "wiki", rel: "orders.json", abs: join(side.wikiDir, "orders.json") })
   if (side.skillsDir) {
-    for (const rel of listFiles(side.skillsDir, /^SKILL\.md$/)) if (/^learned-[^/]+\/SKILL\.md$/.test(rel)) out.push({ kind: "skill", rel, abs: join(side.skillsDir, rel) })
+    const skillLinks: string[] = []
+    for (const rel of listFiles(side.skillsDir, /^SKILL\.md$/, skillLinks)) if (/^learned-[^/]+\/SKILL\.md$/.test(rel)) out.push({ kind: "skill", rel, abs: join(side.skillsDir, rel) })
+    links.push(...skillLinks.filter((path) => path.slice(side.skillsDir!.length + 1).startsWith("learned-")))
   }
   return out
 }
@@ -123,7 +128,10 @@ export function migrateStore(from: MigrationSide, to: MigrationSide, options: { 
   const report: MigrationReport & { copied: string[]; conflicts: string[]; skipped: string[]; identical: number } = { dryRun: options.dryRun, copied: [], identical: 0, conflicts: [], skipped: [] }
   const created: Record<string, string> = {}
   const kept: string[] = []
-  for (const item of sources(from)) {
+  const links: string[] = []
+  const items = sources(from, links)
+  for (const link of links) report.skipped.push(`${link}: a symbolic link, not followed`)
+  for (const item of items) {
     const root = item.kind === "wiki" ? to.wikiDir : to.skillsDir
     if (!root) {
       report.skipped.push(`${item.rel}: no skills folder on the destination`)

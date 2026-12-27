@@ -26,7 +26,7 @@ Defaults checked against the schema of 2.4.29 (`apexConfigSchema` and the module
 | `advisor.learn.daily.enabled` | the librarian should review the day's sessions once a day | model calls, up to `maxSessions` a run |
 | `advisor.learn.autoApply: "wiki"` | clean lessons go straight to the wiki (default `quoted`; skills are never auto-written) | less review |
 | `advisor.learn.recall.embeddings.mode` (`shadow`, `hybrid`) | better recall by meaning | downloads a runtime and a model (about 270 MB) after explicit consent |
-| `memory.store: "opencode"` | the memory lives in OpenCode's `home_memory` layout (`/apex-memory-store move opencode`, and `back`; checked copy, the old folder stays) | with `home_memory` on too, apex steps back: no automatic writers, no recall injection |
+| `memory.store: "opencode"` | the memory lives in OpenCode's `home_memory` layout (`/apex-memory-store move opencode`, and `back`; checked copy, the old folder stays as a backup; going back keeps what was deleted or corrected meanwhile) | with `home_memory` on too, apex steps back: no automatic writers, no recall injection |
 | `memory.import.claude.enabled` | import Claude Code memories in the background (`/apex-memory-import claude` by hand) | reads `~/.claude` |
 | `plan.checks`, `plan.progress`, `plan.todoAlias`, `plan.bar` | steps with a check command run at turn end (`checks`, runs commands: global); edits move a step to in progress; a `todowrite` alias; the TUI plan bar (needs `modules.ui`) | `checks` executes shell commands |
 | `grants.profileTests` | `npm test`, `pytest`, `cargo test` and the like pass without a prompt | runs the project's tests unprompted |

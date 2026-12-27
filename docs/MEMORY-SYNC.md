@@ -68,11 +68,17 @@ the loser fetches and merges again (up to 3 times, then waits for the next tick)
 - **Deletion guard**: a cycle that would remove more than 25 % of the remote items or more than 3 pages is not
   pushed. You get one note in the next idle session and `/memory-sync status` says so; incoming changes are still
   applied. Check the wiki, then run `/memory-sync force` if the deletions are intended.
-- **Secrets**: every outgoing file and the incoming `orders.json` go through the redact patterns. In a log month or an entity
+- **Secrets**: every outgoing file and the incoming `orders.json` are read whole by the redact patterns. In a log month or an entity
   page only the entry (log) or the line (page) with the hit stays out of what is pushed: the rest of the file syncs, the local file is
-  never changed, and you get one notice in the next idle session with the file and the line (never the value). Other files with a hit
-  (and a hit that cannot be pinned to one entry) are skipped whole (logged), never pushed or applied. With `modules.redact` off the scan cannot be trusted, so the machine
-  only **pulls** (nothing is pushed); `/memory-sync status` shows `push disabled: redact module off`.
+  never changed, and you get one notice in the next idle session with the file and the line (never the value). When the secret
+  cannot be told apart from the rest, and in documents and orders, the whole file is held back (not pushed, not updated) and you get a notice too.
+- **Private keys**: a page with a private key, or anything that looks like part of one (a `BEGIN` or `END` line without the other, two
+  lines of an encoded body), is held back whole. A log month is held back too, unless each key starts and ends inside one entry:
+  then only that entry stays. In doubt nothing is sent, so a page that quotes such a line without a key is also held.
+- **A secret that was already synced** (new patterns can flag an old line): nothing is deleted. It stays in the repository and on your
+  other machines, and you get a notice. Change the secret; removing the line removes it everywhere except from the git history.
+- With `modules.redact` off the scan cannot be trusted, so the machine only **pulls** (nothing is pushed); `/memory-sync status`
+  shows `push disabled: redact module off`.
 - **Copies**: before sync overwrites or deletes a local page (or `orders.json`) with an incoming version, the old file
   is kept in `<wiki>/.history/`. Symlinks in the wiki are never read or pushed.
 - **Incoming files**: only the synced names; plain files only (no symlinks or submodules); 64 KB per page and 2 MB per month log; 2000
@@ -99,8 +105,8 @@ otherwise. A move never changes the sync state: the files are copied byte for by
 | Both moved | Same. The one that moves later receives the `docs/` it never had (it counts as new, not as deleted). |
 | Both move at the same time | Each move is local and independent; they converge by the normal merge. Nothing is shared during the move. |
 | Back to apex's folder | `docs/` stops being synced from that machine: the repository keeps its copy, the local `docs/` stays where it is. Moving to OpenCode's folder again reconciles: if both changed a document the local one stays and the other is kept beside it as `<name>.conflict-<hash>.md`. |
-| A sync cycle meanwhile | The move holds the sync lease. A cycle during it is skipped with `a memory move is running`, with no backoff, and runs after. |
-| A process started before the move | Its cycle follows the memory to the folder it is in now (one warning in the log) and never reads the old folder, so the backup is not mistaken for deletions. |
+| A sync cycle meanwhile | The move holds the sync lease. A cycle during it is skipped with `a memory move is running`, with no backoff, and runs after. A move that died does not stop the sync. |
+| A process started before the move | Its cycle follows the memory to the folder it is in now (one warning in the log) and never reads the old folder, so the backup is not mistaken for deletions. `docs/` start or stop being synced with the move, too. |
 | Conflict copies of a move | They live in `.conflicts/`, which is never read or pushed. |
 | A plugin older than 2.4.42 on the same machine | Not detectable: it syncs the old folder. The deletion guard limits the damage. Update all windows before moving. |
 

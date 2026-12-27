@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { memoryText, type MemoryLang } from "./memory-move-text.js"
-import { readPointer, type ResolvedStore, type StoreSide } from "./memory-home.js"
+import { movingNow, readPointer, type ResolvedStore, type StoreSide } from "./memory-home.js"
 import { moveMemory, readJournal, readMoveRecord, sideStats, undoMove, type MoveReport, type MovePoint } from "./memory-move.js"
 import { memorySyncDirectory } from "./memory-sync-cycle.js"
 import { stateDirectory } from "./server-endpoint.js"
@@ -72,7 +72,7 @@ export async function statusText(ctx: StoreCommandContext): Promise<string> {
   const record = readMoveRecord(base)
   if (record) out.push(t.lastMove(new Date(record.at).toISOString().slice(0, 16).replace("T", " "), `${record.from.store} → ${record.to.store}`, record.conflicts.length))
   const journal = readJournal(base)
-  if (journal && (journal.ended || !pidAlive(journal.pid))) out.push(t.interrupted(journal.from.store, journal.to.store))
+  if (journal && !movingNow(base)) out.push(t.interrupted(journal.from.store, journal.to.store))
   const mismatch = pointer && ctx.resolved.mismatch ? ctx.resolved.mismatch : pointer && ctx.resolved.source === "config" && ctx.resolved.store !== pointer.store ? { wanted: ctx.resolved.store, actual: pointer.store } : ctx.resolved.mismatch
   if (mismatch) out.push(t.mismatch(mismatch.wanted, mismatch.actual))
   const blocker = moveBlocker(base)
@@ -80,7 +80,8 @@ export async function statusText(ctx: StoreCommandContext): Promise<string> {
   else {
     const plan = await moveMemory({ from: active, to: side(ctx, other), dryRun: true, stateBase: base })
     const c = plan.counts
-    out.push(plan.counts.items === 0 ? t.none : t.plan(other, { copied: c.copied, merged: c.merged, conflicts: c.conflicts, identical: c.identical + c.contained }))
+    out.push(plan.counts.items === 0 && plan.problems.length === 0 ? t.none : t.plan(other, { ...c, identical: c.identical + c.contained }))
+    if (plan.problems.length > 0) out.push(t.blocked(plan.problems.slice(0, 3).join("; ")))
   }
   if (store === "opencode" && (await ctx.homeMemory?.()) === "on") out.push(t.flagOn)
   out.push(t.commands)
@@ -110,6 +111,7 @@ function reportText(ctx: StoreCommandContext, report: MoveReport, target: string
     lines.push(t.conflictList(report.conflicts.length))
     for (const r of report.conflicts.slice(0, 10)) lines.push(`  - ${r.rel} → ${r.copy}`)
   }
+  if (report.skillsLeft.length > 0) lines.push(t.skillsLeft(report.skillsLeft))
   const pointer = readPointer(ctx.stateBase)
   if (pointer?.retired) lines.push(t.backup(pointer.retired.wikiDir))
   lines.push(t.reload)
