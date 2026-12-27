@@ -27,6 +27,11 @@ import { modeOf, type CallMode } from "./voice/persona.js"
 import { recentChat } from "./voice/chat.js"
 import { activeSessions, createButler, soft, lastActiveSession, liveButlerServer, type Butler, type Sent, type TurnResult } from "./voice-call-butler.js"
 import { callDaemonPort, type CallDaemonPort } from "./voice-call-client.js"
+import { createCreatedWatch, sessionDoneLine, type CreatedWatch } from "./voice-call-created.js"
+import { daemonHome } from "../daemon/shared.js"
+import { resolveServerEndpoint } from "./server-endpoint.js"
+import { join } from "node:path"
+import { createRouteBook, type RouteBook, type RouteInput } from "./voice-call-route.js"
 import { compose, federate, aliasOf } from "./voice-call-federation.js"
 import { createExtras } from "./voice-call-extras.js"
 import { createRemoteBridge, type RemoteBridge, type RemoteServer, type SyncInput } from "./voice-call-remote.js"
@@ -105,6 +110,12 @@ export interface CallRpcDeps {
   readonly lastSession?: () => Promise<{ sessionID: string; directory: string; title: string } | null>
   /** The running call changed (started or ended): the open windows look again. */
   readonly changed?: () => void
+  /** Tells the open windows something (`call.shortcut`, `call.session-done`): the GUI emitters of core/workbench-rpc.ts. */
+  readonly announce?: (name: string, data: Record<string, unknown>) => void
+  /** Sessions the butler made: recorded when made, forgotten when the call followed them to the end (core/voice-call-created.ts). */
+  readonly created?: { record(work: Sent, lang: string): void; forget(sessionID: string): void }
+  /** Where the Desktop app's windows said they are looking (the keyboard shortcut asks the app first). Default: one book per process. */
+  readonly route?: RouteBook
 }
 
 /** What the daemon hands over for a request of the voice model (daemon/call.ts `Delegation`). */
@@ -162,6 +173,7 @@ const fail = (code: string, error: string): Reply => ({ error, code })
 
 export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   const store: CallStore = deps.shared ?? {}
+  const book = deps.route ?? createRouteBook(deps.now)
 
   const enabled = (): boolean => {
     const cfg = deps.config()
@@ -243,6 +255,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     for (let step = 1; ; step++) {
       if (turn.hangUp && turn.sent.length === 0) return tell(call, "bye", id, turn.say)
       if (turn.sent.length === 0) return tell(call, "result", id, turn.say)
+      for (const work of turn.sent) if (work.created) deps.created?.record(work, call.lang)
       const plan = step <= MAX_STEPS ? turn.then : undefined
       // Goodbye with work just sent: it goes on in its sessions.
       await tell(call, turn.hangUp ? "bye" : "say", id, turn.say)
@@ -272,6 +285,8 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         const spoken = await follow(call, id, work, kept)
         const line = named ? fromSession(call.lang, work.title, spoken) : spoken
         call.butler?.done(work.sessionID, spoken, !kept && !call.stopped)
+        // Followed to its end and read out: nothing more to announce about it. (Cut short by the hang-up it stays, and is announced.)
+        if (work.created && !call.stopped) deps.created?.forget(work.sessionID)
         left--
         // The request stays open until its last piece of work is back.
         if (!kept) await tell(call, left === 0 ? "result" : "say", id, line)
@@ -492,8 +507,16 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode)
     },
 
+    /** A window of the app says where it is looking (and answers a shortcut it was asked about, or says goodbye). */
+    "call.route": async (input: RouteInput | undefined) => {
+      book.hear(input ?? { window: "" })
+      return { ok: true }
+    },
+
     "call.toggle": async (input: { lang?: string } | undefined) => {
       if (!enabled()) return fail("off", "Voice calls are off.")
+      // The app is open and answers: the call is its own (it knows what is on screen); the press goes to it, hang-up included.
+      if (deps.announce && deps.config()?.call.desktop?.enabled !== false && (await book.ask((nonce, window) => deps.announce!("call.shortcut", { nonce, window })))) return { ok: true, action: "app" }
       const running = store.running
       // A call in any phase (connecting too) is hung up by the next press.
       if (running && !running.stopped) {
@@ -581,6 +604,37 @@ export interface LiveCallParts {
   readonly vocab?: CallRpcDeps["vocab"]
   readonly redact?: (text: string) => string | undefined
   readonly callTool?: (active: boolean) => void
+  readonly announce?: CallRpcDeps["announce"]
+}
+
+const ROUTE_KEY = Symbol.for("opencode-apex.voice-call.routes")
+const sharedRoutes = (): RouteBook => ((globalThis as Record<symbol, unknown>)[ROUTE_KEY] ??= createRouteBook()) as RouteBook
+
+const CREATED_KEY = Symbol.for("opencode-apex.voice-call.created")
+/** The one register and watcher of this process (OpenCode loads the plugin once per folder). The announcer is the latest instance's. */
+function sharedCreated(announce: CallRpcDeps["announce"]): CreatedWatch {
+  const cell = (globalThis as Record<symbol, unknown>)
+  const held = (cell[CREATED_KEY] ??= { announce: undefined as CallRpcDeps["announce"], watch: undefined as CreatedWatch | undefined }) as { announce: CallRpcDeps["announce"]; watch?: CreatedWatch }
+  held.announce = announce ?? held.announce
+  if (!held.watch) {
+    const home = (): string => helpersDirectory()
+    held.watch = createCreatedWatch({
+      file: join(daemonHome(), "call-created.json"),
+      now: Date.now,
+      server: () => resolveServerEndpoint({ directory: home() }).baseUrl ?? "",
+      active: (directory) => activeSessions(serverJson(directory || home())),
+      notify: async (entry) => {
+        // A call that is running says it by itself; the windows always hear of it.
+        const call = sharedStore().running
+        if (call && !call.stopped) await call.port.post("say", { text: sessionDoneLine(entry.lang, entry.title) }, false)
+        held.announce?.("call.session-done", { sessionID: entry.id, title: entry.title, directory: entry.directory, lang: entry.lang })
+        return true
+      },
+    })
+    // A register left by a run before a restart is looked at again at once.
+    if (held.watch.entries().length > 0) held.watch.start()
+  }
+  return held.watch
 }
 
 export function callHandlers(config?: () => VoiceConfig | null | undefined, changed?: () => void, parts: LiveCallParts = {}): WbHandlers {
@@ -623,6 +677,11 @@ export function callHandlers(config?: () => VoiceConfig | null | undefined, chan
     daemon: callDaemonPort({ version: APEX_VERSION }),
     session: liveSessionPort(),
     shared: sharedStore(),
+    route: sharedRoutes(),
+    created: (() => {
+      const watch = sharedCreated(parts.announce)
+      return { record: (work, lang) => watch.record({ id: work.sessionID, title: work.title, directory: work.directory, server: resolveServerEndpoint({ directory: helpersDirectory() }).baseUrl ?? "", lang }), forget: (id) => watch.forget(id) }
+    })(),
     resolve: (ref) => resolveCallTarget(ref),
     now: Date.now,
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),

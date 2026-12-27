@@ -403,7 +403,7 @@ export function workbenchHandlers(deps: WorkbenchDeps, enabled: () => boolean): 
     ...memory,
     ...proposalsHandlers(deps.proposals),
     ...voiceHandlers(deps.voice),
-    ...callHandlers(deps.voice, () => publishWorkbench("call.changed", {}), deps.voiceCall),
+    ...callHandlers(deps.voice, () => publishWorkbench("call.changed", {}), { ...deps.voiceCall, announce: (name, data) => publishWorkbench(name, data) }),
   }
   const gated: WbHandlers = {}
   for (const [method, handler] of Object.entries(merged)) {
