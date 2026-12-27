@@ -22,15 +22,17 @@ export interface Spot {
 }
 
 export interface Suspicion {
-  /** Sum of the points; `DOUBT` or more is doubtful. */
+  /** Points of the strongest signal and a part of the others; `DOUBT` or more is doubtful. */
   readonly score: number
   readonly doubtful: boolean
   readonly reasons: readonly Reason[]
   readonly spots: readonly Spot[]
 }
 
-/** From this many points a dictation is doubtful. */
+/** From this many points a dictation is doubtful when the filter decides alone. */
 export const DOUBT = 0.65
+/** The agent reads from here: it clears nearly all the good ones, so asking about a few more finds more mistakes and sends no more audio. */
+export const ASK = 0.55
 
 /** Weights chosen on the two development sets of test/fixtures (never on the held-out one); figures in docs/HEX.md. */
 const W = {
@@ -207,7 +209,7 @@ function derived(word: string, lex: Lexicon): boolean {
   // changelog, lockfile: two common English words in one.
   if (word.length >= 7 && word.length <= 14) for (let i = 3; i <= word.length - 3; i++) if (lex.commonEn(word.slice(0, i)) >= 7 && lex.commonEn(word.slice(i)) >= 7) return true
   const prefixed = /^(?:re|des|pre|sub|super|auto|multi|micro|anti|ultra|semi|inter|mini|un|non|over|under)(.{4,})$/.exec(word)
-  if (prefixed && (lex.commonEs(prefixed[1]!) >= 3 || (prefixed[1]!.length >= 7 && lex.spanish(prefixed[1]!)) || lex.commonEn(prefixed[1]!) >= 5)) return true
+  if (prefixed && (lex.commonEs(prefixed[1]!) >= 3 || (prefixed[1]!.length >= (/^(?:re|des)/.test(word) ? 5 : 7) && lex.spanish(prefixed[1]!)) || lex.commonEn(prefixed[1]!) >= 5)) return true
   return false
 }
 
@@ -381,11 +383,11 @@ export function createFilter(lex: Lexicon, terms: Iterable<string>): Listener {
           if (list.slice(i + 1, i + size).some((t) => t.breakBefore) || part.some((_, k) => !letters(i + k))) continue
           if (part.some((_, k) => right[i + k])) continue
           const joined = part.join("")
-          if (joined.length < 5 || part.some((w) => rooted(w, english))) continue
+          if (joined.length < 5) continue
           const odd = part.filter((w) => !isTerm(w) && (lex.commonEs(w) < 4 || !lex.spanish(w)) && (lex.commonEn(w) < 6 || !english)).length
           const letter = /^[aeoy]$/.test(part[0]!) || /^[aeoy]$/.test(part[size - 1]!)
           if (odd > 0 && !(letter && part.every((w) => w.length === 1 || isWord(w))) && (lex.commonEs(joined) >= 2 || lex.commonEn(joined) >= 4 || (lex.spanish(joined) && joined.length >= 8))) put("split word", 1, i, i + size - 1)
-          else {
+          else if (!part.some((w) => rooted(w, english))) {
             const near = nearest(joined, 0.72)
             if (near && near.target.key.length >= 5 && !part.some((w) => w === bareWord(near.target.term))) {
               const loose = SPANISH_ONLY.has(part[0]!) || ENGLISH_ONLY.has(part[0]!) || WEAK_END.has(part[size - 1]!)
@@ -437,7 +439,9 @@ export function createFilter(lex: Lexicon, terms: Iterable<string>): Listener {
 
       // The same words may raise several signals: each word counts once for each reason, with its strongest.
       const score = total(spots)
-      const strong = spots.filter((s) => s.points >= 0.35).sort((a, b) => b.points - a.points)
+      // Only the ones that matter are named: a weak one far away would only widen what is read and sent.
+      const best = Math.max(0, ...spots.map((s) => s.points))
+      const strong = spots.filter((s) => s.points >= Math.max(0.35, best * 0.6)).sort((a, b) => b.points - a.points)
       return { score: Math.round(score * 100) / 100, doubtful: score >= DOUBT, reasons: [...new Set(strong.map((s) => s.reason))], spots: strong }
     },
   }

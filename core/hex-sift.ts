@@ -6,7 +6,7 @@
 import { createHash, randomInt } from "node:crypto"
 import { CHECK_BATCH, CHECK_CALLS, checkItem, parseCheck, renderCheck, type CheckItem } from "./hex-check.js"
 import { contains } from "./hex-diff.js"
-import { createFilter, type Listener, type Suspicion } from "./hex-filter.js"
+import { ASK, createFilter, DOUBT, type Listener, type Suspicion } from "./hex-filter.js"
 import { lexicon } from "./hex-lexicon.js"
 import { changeState, DAY_MS, readState, type ClipRecord, type HexState } from "./hex-store.js"
 
@@ -44,7 +44,7 @@ const MAX_TRIES = 3
 
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16)
 
-export const fingerprint = (terms: readonly string[], model: string | undefined): string => hash(JSON.stringify([FILTER_VERSION, model ?? "", [...new Set(terms)].sort()]))
+export const fingerprint = (terms: readonly string[], model: string | undefined, filterModel: boolean): string => hash(JSON.stringify([FILTER_VERSION, model ?? "", filterModel, [...new Set(terms)].sort()]))
 
 /** The doubt itself, without its words: the agent is asked again only when this changes. */
 const doubtKey = (doubt: Suspicion, model: string | undefined): string => hash(JSON.stringify([model ?? "", doubt.spots.map((s) => [s.reason, s.from, s.to, s.near ?? ""])]))
@@ -71,7 +71,7 @@ export async function sift(deps: SiftDeps): Promise<string[]> {
     })
     return []
   }
-  const print = fingerprint(deps.terms, deps.model)
+  const print = fingerprint(deps.terms, deps.model, config.filterModel)
   const waiting = (c: ClipRecord): boolean => (c.status === "queued" || c.status === "asking" || c.status === "passed") && (c.seen !== print || c.route === "all" || (c.status === "queued" && c.route === undefined))
   const list = Object.values(readState(dir).clips).filter(waiting).sort((a, b) => b.at - a.at).slice(0, MAX_READ)
   const random = deps.random ?? (() => randomInt(1_000_000) / 1_000_000)
@@ -96,6 +96,8 @@ export async function sift(deps: SiftDeps): Promise<string[]> {
     c.status = "queued"
     c.route = route
   }
+  /** Nobody read it: the filter decides alone, with its own bar. */
+  const alone = (c: ClipRecord): void => ((c.score ?? 0) >= DOUBT ? suspect(c) : looksRight(c))
   if (found.size > 0) {
     changeState(dir, (s) => {
       const watched = s.learned.filter((l) => l.mode === "unsupervised" && !l.undoneAt && deps.now() - l.at <= deps.watchDays * DAY_MS)
@@ -110,11 +112,12 @@ export async function sift(deps: SiftDeps): Promise<string[]> {
         c.seen = print
         c.score = doubt.score
         c.reasons = [...doubt.reasons]
-        c.doubtful = doubt.doubtful
+        c.doubtful = doubt.score >= (config.filterModel ? ASK : DOUBT)
         if (watched.some((l) => c.at >= l.at && contains(c.hex ?? "", l.term))) suspect(c, "watch")
-        else if (!doubt.doubtful) looksRight(c)
-        else if (!config.filterModel) suspect(c)
-        else if (c.asked === doubtKey(doubt, deps.model) && c.verdict) c.verdict === "fine" ? looksRight(c) : suspect(c)
+        else if (!c.doubtful) looksRight(c)
+        // The agent already said: its answer stands while the doubt is the same.
+        else if (c.asked === doubtKey(doubt, deps.model) && c.verdict) c.verdict === "none" ? alone(c) : c.verdict === "fine" ? looksRight(c) : suspect(c)
+        else if (!config.filterModel) alone(c)
         else {
           c.status = "asking"
           delete c.route
@@ -129,7 +132,7 @@ export async function sift(deps: SiftDeps): Promise<string[]> {
   const pending = Object.values(readState(dir).clips).filter((c) => c.status === "asking").sort((a, b) => b.at - a.at)
   if (pending.length === 0) return []
   if (!config.filterModel) {
-    changeState(dir, (s) => pending.forEach((c) => s.clips[c.id] && suspect(s.clips[c.id]!)))
+    changeState(dir, (s) => pending.forEach((c) => s.clips[c.id] && alone(s.clips[c.id]!)))
     return []
   }
   const filter = filterFor(deps.terms)
@@ -143,8 +146,9 @@ export async function sift(deps: SiftDeps): Promise<string[]> {
         if (ok === undefined) {
           c.tries = (c.tries ?? 0) + 1
           if (c.tries < MAX_TRIES) return
+          c.asked = key
           c.verdict = "none"
-          suspect(c)
+          alone(c)
           return
         }
         c.asked = key
@@ -162,7 +166,7 @@ export async function sift(deps: SiftDeps): Promise<string[]> {
       const item = c.hex ? checkItem(c.hex, doubt, deps.redact) : undefined
       if (!item) {
         // No text, or nobody to hide its secrets: the model does not see it and the doubt stands.
-        changeState(dir, (s) => void (s.clips[c.id] && suspect(s.clips[c.id]!)))
+        changeState(dir, (s) => void (s.clips[c.id] && alone(s.clips[c.id]!)))
         continue
       }
       ids.push({ id: c.id, key: doubtKey(doubt, deps.model) })
