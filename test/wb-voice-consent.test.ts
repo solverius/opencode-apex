@@ -8,8 +8,14 @@ import { ASK_TTL_MS, createButler, liveButlerServer, type Ask, type ButlerServer
 import { markForcedAsk } from "../core/forced-ask.js"
 import { apexConfigSchema, isSensitiveConfigPath } from "../core/config.js"
 import { isDelicate, shorten, spokenPermission } from "../core/voice/permission-speech.js"
-import { createConsent } from "../core/voice-call-consent.js"
+import { createConsent as makeConsent } from "../core/voice-call-consent.js"
 import { permissionQuestion, verdictOf, type Verdict } from "../core/voice/consent.js"
+
+/** Mode session, with words that follow the question that is open and was heard (which words follow which: wb-voice-answer.test.ts). */
+const createConsent = (...args: Parameters<typeof makeConsent>) => {
+  const c = makeConsent(...args)
+  return { ...c, turn: (words: string, heard: boolean) => c.turn(words, heard, c.lastAsk() ? { ask: c.lastAsk()!.id, words, read: true } : null) }
+}
 
 let pass = 0
 let fail = 0
@@ -104,7 +110,7 @@ function rig(replies: Array<string | null>) {
 const OPEN = '{"say":""}'
 const ALLOW = (id: string) => `{"say":"Hecho.","do":[{"type":"permission","id":"${id}","allow":true}]}`
 async function permission(line: string, answer: string, between?: string): Promise<string[]> {
-  const r = rig([OPEN, '{"say":"Hola."}', '{"say":"Quiere hacer algo. ¿Lo autorizo?"}', ...(between ? [between] : []), ALLOW("p1")])
+  const r = rig([OPEN, '{"say":"Hola."}', ...(between ? [between] : []), ALLOW("p1")])
   r.asks.permissions = [{ id: "p1", sessionID: "ses_1", line }]
   await r.butler.turn("hola", "")
   await r.butler.asks("ses_1")
@@ -119,7 +125,7 @@ check("a condition is never allowed", (await permission("shell: ls -la", "sí, p
 check("a no is never allowed", (await permission("shell: ls -la", "claro que no")).length === 0)
 check("a language the code does not know: the butler's judgement counts for an ordinary permission asked just before", (await permission("shell: ls -la", "tak, zrób to")).join() === "allow:ses_1:p1:true")
 check("but not for a risky one: it asks again", (await permission("shell: rm -rf dist", "tak, zrób to")).length === 0)
-check("and not when the question was read out two turns before", (await permission("shell: ls -la", "tak, zrób to", '{"say":"¿Perdona?"}')).length === 0)
+check("and not when the question was read out two turns before", (await permission("shell: ls -la", "tak, zrób to", '{"say":""}')).length === 0)
 check("a risky one needs a yes the code understands", (await permission("shell: rm -rf dist", "sí, procede")).join() === "allow:ses_1:p1:true")
 
 console.log("mode session: the same rules by code, no model")
@@ -172,7 +178,7 @@ console.log("any permission by voice: what is read out, forced ones, the last on
 
   // A permission a guard rule forced to ask: read out and answered aloud, with a yes the code understands only.
   const forcedRig = (reply: string) => {
-    const r = rig([OPEN, '{"say":"Hola."}', '{"say":"El modelo dice algo."}', reply])
+    const r = rig([OPEN, '{"say":"Hola."}', reply])
     r.asks.permissions = [{ id: "pf", sessionID: "ses_1", line: "shell: git push --force origin main", forced: true }]
     return r
   }
@@ -200,19 +206,19 @@ console.log("any permission by voice: what is read out, forced ones, the last on
     check("the yes expires: after a minute it is asked again", r.log.length === 0)
   }
   {
-    const r = rig([OPEN, '{"say":"Hola."}', '{"say":"Quiere listar."}', '{"say":"Quiere leer."}', ALLOW("pa")])
+    const r = rig([OPEN, '{"say":"Hola."}', ALLOW("pb")])
     r.asks.permissions = [{ id: "pa", sessionID: "ses_1", line: "shell: ls" }]
     await r.butler.turn("hola", "")
     await r.butler.asks("ses_1")
     r.asks.permissions = [{ id: "pa", sessionID: "ses_1", line: "shell: ls" }, { id: "pb", sessionID: "ses_1", line: "shell: cat notes" }]
     await r.butler.asks("ses_1")
     await r.butler.turn("sí, procede", "")
-    check("a yes counts for the last permission read out only", r.log.length === 0, r.log)
+    check("a yes counts for the permission read out only, not for one that came later", r.log.length === 0, r.log)
   }
 }
 {
   // The recent talk is context only: an old yes inside it authorizes nothing.
-  const r = rig([OPEN, '{"say":"Hola."}', '{"say":"Quiere listar. ¿Lo autorizo?"}', ALLOW("p1"), '{"say":"Necesito tu sí."}'])
+  const r = rig([OPEN, '{"say":"Hola."}', ALLOW("p1"), '{"say":"Necesito tu sí."}'])
   r.asks.permissions = [{ id: "p1", sessionID: "ses_1", line: "shell: ls" }]
   await r.butler.turn("hola", "")
   await r.butler.asks("ses_1")
@@ -268,7 +274,7 @@ console.log("reading a permission: the essentials first, the exact text on the s
 }
 {
   // The butler: what was cut and the person answers clearly is valid at once; anything else is asked again, only the essentials.
-  const r = rig([OPEN, '{"say":"Hola."}', '{"say":"El modelo no habla de esto."}', ALLOW("pc")])
+  const r = rig([OPEN, '{"say":"Hola."}', ALLOW("pc")])
   r.asks.permissions = [{ id: "pc", sessionID: "ses_1", line: "shell: sudo apt install nginx" }]
   await r.butler.turn("hola", "")
   await r.butler.asks("ses_1")
@@ -278,7 +284,7 @@ console.log("reading a permission: the essentials first, the exact text on the s
   check("a clear yes that cut the reading allows exactly the request OpenCode holds, at once", r.log.join() === "allow:ses_1:pc:true", r.log)
 }
 {
-  const r = rig([OPEN, '{"say":"Hola."}', '{"say":"Quiere instalar."}', '{"say":"Solo lo esencial: instalar nginx. ¿Lo autorizo?"}'])
+  const r = rig([OPEN, '{"say":"Hola."}', '{"say":"Solo lo esencial: instalar nginx. ¿Lo autorizo?"}'])
   r.asks.permissions = [{ id: "pc", sessionID: "ses_1", line: "shell: sudo apt install nginx" }]
   await r.butler.turn("hola", "")
   await r.butler.asks("ses_1")
@@ -288,7 +294,7 @@ console.log("reading a permission: the essentials first, the exact text on the s
   check("words that are no answer reach the butler with the note: essentials again, unless they read it already or ask to skip, all of it only if asked", /cut off by the person's voice/.test(r.prompts.find((p) => p.includes("cut off by the person's voice")) ?? "") && r.log.length === 0, prompt)
 }
 {
-  const r = rig([OPEN, '{"say":"Hola."}', '{"say":"Quiere instalar."}', '{"say":"Quiere instalar de nuevo."}'])
+  const r = rig([OPEN, '{"say":"Hola."}'])
   r.asks.permissions = [{ id: "pc", sessionID: "ses_1", line: "shell: sudo apt install nginx" }]
   await r.butler.turn("hola", "")
   await r.butler.asks("ses_1")

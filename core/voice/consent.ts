@@ -17,6 +17,21 @@
 
 export type Verdict = "yes" | "no" | "unsure" | "unknown"
 
+/**
+ * The person's words after a question of the call sounded (daemon/call.ts knows when each one did): the only ones that can answer it.
+ * Words said before it, or after the voice said something else, are no answer.
+ */
+export interface SpokenAnswer {
+  /** The id of the question they follow: a permission's, or a held order's. */
+  readonly ask: string
+  /** Everything the person said since that question sounded. */
+  readonly words: string
+  /** What the question was about had been heard when they began to talk. */
+  readonly read: boolean
+  /** What kind of question: a permission also has its card on the screen, a held order has not. */
+  readonly tag?: string
+}
+
 /** Edit distance, for words a recogniser mangled. */
 export function editDistance(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, i) => i)

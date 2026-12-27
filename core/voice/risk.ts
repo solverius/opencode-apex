@@ -44,12 +44,12 @@ export const isRisky = (text: string): boolean => risksOf(text).length > 0
 
 const INTERPRETER = "(?:ba|z|da|k|fi)?sh|python[\\d.]*|node|bun|deno|perl|ruby|php"
 
-/** What only makes sense in the text of a command: the order of a person never looks like this. */
+/** What only makes sense in the text of a command: the order of a person never looks like this. Bounded gaps: a hostile text must not make it slow. */
 const COMMAND_PATTERNS: readonly (readonly [string, RegExp])[] = [
-  ["deletes", /(?<![\w-])(?:rm|unlink|shred)\s+\S|\s-delete(?!\w)|git\s+branch\s+(?:\S+\s+)*-d(?!\w)|git\s+stash\s+(?:drop|clear)|\s(?:prune|rmi)(?!\w)/],
+  ["deletes", /(?<![\w-])(?:rm|unlink|shred)\s+\S|\s-delete(?!\w)|git\s+branch\s+(?:\S{1,80}\s+){0,5}-d(?!\w)|git\s+stash\s+(?:drop|clear)|\s(?:prune|rmi)(?!\w)/],
   ["overwrites", /(?<![\w-])(?:dd\s+\S|mkfs|wipefs|fdisk|parted|truncate)|>\s*\/dev\/(?:sd|hd|nvme|vd|mmcblk|disk)/],
   // What runs is not in the text: it comes from the network, a pipe or a coded string.
-  ["runs downloaded code", new RegExp(`(?:curl|wget|fetch)\\s[\\s\\S]*\\|\\s*(?:sudo\\s+)?(?:env\\s+)?(?:\\S*/)?(?:${INTERPRETER})(?![\\w.-])|(?<![\\w.-])(?:${INTERPRETER}|eval|source|\\.)\\s[^|;&]*(?:<\\(|\\$\\(|\`)\\s*(?:curl|wget)|base(?:64|32)\\s[^|]*\\|\\s*(?:sudo\\s+)?(?:${INTERPRETER})(?![\\w.-])`)],
+  ["runs downloaded code", new RegExp(`(?:curl|wget|fetch)\\s[\\s\\S]{0,1000}?\\|\\s*(?:sudo\\s+)?(?:env\\s+)?(?:\\S*/)?(?:${INTERPRETER})(?![\\w.-])|(?<![\\w.-])(?:${INTERPRETER}|eval|source|\\.)\\s[^|;&]{0,300}?(?:<\\(|\\$\\(|\`)\\s*(?:curl|wget)|base(?:64|32)\\s[^|]{0,300}\\|\\s*(?:sudo\\s+)?(?:${INTERPRETER})(?![\\w.-])`)],
   ["changes system settings", /\.(?:bash|zsh)(?:rc|_profile|env)|\.profile|\.git\/hooks/],
 ]
 

@@ -54,7 +54,8 @@ import type { CallTarget, ResolveResult } from "../core/voice/call-config.js"
 import { holdLine, mouthInstructions } from "../core/voice/butler.js"
 import { keyOf } from "../core/hex-diff.js"
 import { recentChat } from "../core/voice/chat.js"
-import { createPlayback, cutNote, cutRecord } from "../core/voice/interrupt.js"
+import type { SpokenAnswer } from "../core/voice/consent.js"
+import { createPlayback, cutNote, cutRecord, END_SLACK_MS, heardMs, OUTPUT_LAG_MS, splitHeard } from "../core/voice/interrupt.js"
 import { HOT_EVERY_MS, HOT_MAX, hintLines, hintsFor, refreshTerms, safeTerm, sameTerms, type Fix } from "../core/voice/vocab.js"
 import { ignoredSessionKeys, personaInstructions, vocabularyNote } from "../core/voice/persona.js"
 
@@ -203,16 +204,45 @@ export interface Delegation {
   readonly hints?: readonly string[]
   /** The talk of the call since the last request (what the voice said, and anything the person said that is not in the request), newest last: context for the receiver, redacted by the plugin. */
   readonly chat?: readonly string[]
+  /** The part of the person's words that follows a question of the call, and which question. Absent: they answer none. */
+  readonly answer?: SpokenAnswer
+}
+
+/** One speech of the voice as it sounds: when, how much of it, and what question it was. */
+interface Sounding {
+  /** The response it belongs to. */
+  readonly n: number
+  readonly meta: SpeechMeta | undefined
+  startAt: number
+  ms: number
+  text: string
+  /** It was cut (or its text says it all): `read` is settled. */
+  read?: boolean
+}
+
+/** The question the person had just heard when they began to talk. */
+interface Heard {
+  readonly n: number
+  readonly ask: string
+  readonly tag: string | undefined
+  readonly read: boolean
 }
 
 /** A permission question that was cut off: were the essentials said before the cut? */
 export interface AskCut {
   readonly essential: boolean
+  /** Which question it was. */
+  readonly ask?: string
 }
 
 /** What a line the plugin asks to say is, when it matters after a cut. */
 export interface SpeechMeta {
+  /** `permission`, or `order` (a risky order apex held back). */
   readonly tag?: string
+  /** The question's id: the words the person says after hearing it are handed over as the answer to this one. */
+  readonly ask?: string
+  /** A line of apex's own that asks nothing ("one moment", "still on it"): the question before it is still the one being answered. */
+  readonly keep?: boolean
   /** The first, short part (what the permission does); and what to say again if it was cut by something that was no answer. */
   readonly essential?: string
   readonly again?: string
@@ -232,7 +262,7 @@ export interface CallManager {
   mute(muted: boolean): boolean
   state(): StateReply
   /** The session's spoken answer for a delegation. False when there is no such call or delegation. */
-  result(id: string, spoken: string): boolean
+  result(id: string, spoken: string, meta?: SpeechMeta): boolean
   /** The output of an OpenCode tool the voice ran (by id of its call): the voice gets it as a message, without stopping what it says. */
   toolResult(id: string, text: string): boolean
   /** The call learned terms (a session or the butler): added to the vocabulary, with what a mangled word really was. */
@@ -317,11 +347,22 @@ interface Call {
   note?: { id: string; armed: boolean }
   noteSeq: number
   /** What to say to go on after a cut, and when. */
-  resume?: { text: string; again: boolean; question: boolean; timer?: ReturnType<typeof setTimeout> }
+  resume?: { text: string; again: boolean; question: boolean; meta?: SpeechMeta; timer?: ReturnType<typeof setTimeout> }
   /** The line being said, when it is a permission question: and the one waiting to be said. */
   speaking?: SpeechMeta
   asking?: SpeechMeta
   readonly askCuts: AskCut[]
+  /** The last speeches that sounded or are about to, oldest first; the response being made and its words so far. */
+  soundings: Sounding[]
+  responseNo: number
+  responseText: string
+  /** What the person had just heard when the present utterance began, and the same for each one whose transcript is on its way. */
+  heardAsk: Heard | undefined
+  readonly utterances: Map<string, Heard | undefined>
+  /** The person's words since the last request that follow a question. */
+  answer: (Heard & { words: string }) | undefined
+  /** GPT-Live says no response of its own: the question sent to it, and what it has said since. */
+  liveAsk: { meta: SpeechMeta; text: string } | undefined
   /** The talk since the last request, oldest first, and the voice's answer being made. */
   readonly chat: Array<{ who: "person" | "voice"; text: string }>
   voiceBuf: string
@@ -373,6 +414,13 @@ export const DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 /** With no event for this long, a turn that never got its answer (a cough, an empty transcript) stops holding the outbox. */
 const STALE_TURN_MS = 6000
 const STALE_RESPONSE_MS = 20_000
+
+/** Nobody speaks faster than this many characters a second: a bound on what can have been heard, whatever text has arrived. */
+const MAX_CHARS_PER_S = 20
+/** GPT-Live words a line its own way: this share of the words of the essentials means the question was said. */
+const LIVE_SAID_SHARE = 0.6
+
+const wordsOf = (text: string): string[] => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 
 const send = (call: Call, message: Record<string, unknown> | undefined): void => {
   if (message) call.socket?.send(JSON.stringify(message))
@@ -439,12 +487,73 @@ export function createCallManager(deps: CallDeps): CallManager {
   const metas = new WeakMap<object, SpeechMeta>()
   function say(call: Call, messages: Array<Record<string, unknown>>, meta?: SpeechMeta): void {
     call.spokeAt = deps.now()
-    if (call.target.protocol === "openai-live") for (const message of messages) send(call, message)
-    else {
+    if (call.target.protocol === "openai-live") {
+      for (const message of messages) send(call, message)
+      if (!meta?.keep) {
+        call.liveAsk = meta?.ask ? { meta, text: "" } : undefined
+        call.soundings = []
+      }
+    } else {
       if (meta) metas.set(messages, meta)
       call.outbox.push(messages)
       flushOutbox(call)
     }
+  }
+
+  const lag = deps.outputLagMs ?? OUTPUT_LAG_MS
+
+  /** Were the essentials of that speech heard by `now`? Settled for good when it was cut. */
+  function readBy(s: Sounding, now: number, making: boolean): boolean {
+    if (s.read !== undefined) return s.read
+    const heard = heardMs(s.startAt, s.ms, now, lag)
+    if (heard <= 0) return false
+    if (!making && heard >= s.ms - END_SLACK_MS) return true
+    return Math.min(splitHeard(s.text, heard, s.ms).heardText.length, (heard * MAX_CHARS_PER_S) / 1000) >= (s.meta?.essential?.length ?? 0) && s.text !== ""
+  }
+
+  const making = (call: Call, s: Sounding): boolean => call.responding && s.n === call.responseNo
+
+  /** The question the person has just heard, if the last thing the voice said was one. What has not begun to sound was not heard. */
+  function heardNow(call: Call): Heard | undefined {
+    const now = deps.now()
+    for (const s of [...call.soundings].reverse()) {
+      if (s.startAt + lag > now || s.meta?.keep) continue
+      return s.meta?.ask ? { n: s.n, ask: s.meta.ask, tag: s.meta.tag, read: readBy(s, now, making(call, s)) } : undefined
+    }
+    return undefined
+  }
+
+  /** The person's words: they count for the question they follow, and only what was said since its last reading does. */
+  function noteAnswer(call: Call, heard: Heard | undefined, text: string, piece: boolean): void {
+    const before = call.answer
+    if (heard && heard.n !== before?.n) call.answer = { ...heard, words: text }
+    else if (before) call.answer = { ...before, read: before.read || heard?.read === true, words: piece ? before.words + text : `${before.words} ${text}` }
+  }
+
+  /**
+   * What was sounding, or waiting to, is lost: what was heard of each speech is settled and what never sounded is forgotten. Returns the
+   * question among them, if there was one, else what the speech cut was; the plugin learns that a permission's question was cut.
+   */
+  function loseSpeech(call: Call): { question?: SpeechMeta; other?: SpeechMeta } {
+    const now = deps.now()
+    let question: SpeechMeta | undefined
+    let other: SpeechMeta | undefined
+    const cut = (meta: SpeechMeta | undefined, read: boolean): void => {
+      if (!meta?.ask && meta?.tag === undefined) return
+      question = meta
+      if (meta.tag === "permission") call.askCuts.push({ essential: read, ...(meta.ask ? { ask: meta.ask } : {}) })
+    }
+    for (const s of call.soundings) {
+      if (s.read !== undefined || (s.startAt + s.ms + lag <= now + END_SLACK_MS && !making(call, s))) continue
+      s.read = readBy(s, now, making(call, s))
+      other = s.meta
+      cut(s.meta, s.read)
+    }
+    // Asked for and not a sound of it yet.
+    if (call.responding && call.speaking && !call.soundings.some((s) => s.n === call.responseNo)) cut(call.speaking, false)
+    call.speaking = undefined
+    call.soundings = call.soundings.filter((s) => s.startAt + lag <= now)
+    return { ...(question ? { question } : {}), ...(other ? { other } : {}) }
   }
 
   function flushOutbox(call: Call): void {
@@ -474,10 +583,10 @@ export function createCallManager(deps: CallDeps): CallManager {
       // With a butler the filler waits a moment: when the butler answers before, the person hears one answer, not two (2.4.37).
       const at = deps.now()
       const timer = setTimeout(() => {
-        if (call.state.phase !== "ended" && call.pending.has(id) && call.spokeAt <= at) say(call, rest)
+        if (call.state.phase !== "ended" && call.pending.has(id) && call.spokeAt <= at) say(call, rest, { keep: true })
       }, deps.holdMs ?? HOLD_DELAY_MS)
       call.timers.push(timer)
-    } else if (rest.length > 0) say(call, rest)
+    } else if (rest.length > 0) say(call, rest, { keep: true })
     if (!wordsComing(call)) return release(call, { id, request, ...(tool ? { tool } : {}), deadline: 0 })
     const deadline = deps.now() + (deps.lateMs ?? LATE_WORDS_MS)
     // Out of time: the turns still waited for are given up, so they do not hold the next request too.
@@ -517,9 +626,12 @@ export function createCallManager(deps: CallDeps): CallManager {
     // The talk since the last request, without what already is the request (the person's own words), cut to the most recent.
     flushVoice(call)
     const talk = recentChat(call.chat.splice(0).filter((c) => !(c.who === "person" && words.includes(c.text))).map((c) => `${c.who}: ${c.text}`))
+    const said = call.answer
+    call.answer = undefined
+    const withAnswer = said && words !== "" ? { answer: { ask: said.ask, words: said.words.trim(), read: said.read, ...(said.tag ? { tag: said.tag } : {}) } } : {}
     const withChat = talk.length > 0 ? { chat: talk } : {}
     const withHints = hints.length > 0 ? { hints } : {}
-    call.delegations.push(words === "" ? { id: held.id, request: held.request, heard: false, ...tool, ...withHints, ...withChat } : { id: held.id, request: words, heard: true, ...(reading ? { reading } : {}), ...tool, ...withHints, ...withChat })
+    call.delegations.push(words === "" ? { id: held.id, request: held.request, heard: false, ...tool, ...withHints, ...withChat } : { id: held.id, request: words, heard: true, ...(reading ? { reading } : {}), ...tool, ...withHints, ...withChat, ...withAnswer })
   }
 
   /** Words arrived (or a transcript failed): the requests that waited for them go now, GPT-Live's after a short gap in its stream. */
@@ -611,29 +723,27 @@ export function createCallManager(deps: CallDeps): CallManager {
   function interrupt(call: Call): void {
     const cut = call.playback.cut(deps.now(), call.responding)
     if (call.responding) send(call, { type: "response.cancel" })
-    if (!cut) return
-    call.cutItems.add(cut.itemId)
-    call.playback.forget(cut.itemId)
-    send(call, truncateMessage(cut.itemId, cut.contentIndex, Math.min(cut.heardMs, cut.receivedMs)))
-    // What was not heard does not count as said: the talk of the call keeps only the heard part, marked.
-    call.voiceBuf = ""
-    pushChat(call, "voice", cutRecord(cut))
-    expireNote(call)
-    const id = `apex_cut_${++call.noteSeq}`
-    send(call, noteMessage(id, cutNote(cut)))
-    call.note = { id, armed: false }
-    const meta = call.speaking
-    const question = meta?.tag === "permission"
-    if (question) call.askCuts.push({ essential: cut.heardText.length >= (meta?.essential?.length ?? 0) })
-    deps.trace?.("cut")
-    if (resumeOn) {
-      const text = question ? (meta?.again ?? "") : cut.resumeText
-      if (text !== "") {
-        clearResume(call)
-        call.resume = { text, again: question, question: !question && /\?\s*$/.test(cut.text.trim()) }
-        armResume(call, deps.resumeMs ?? RESUME_MS)
-      }
+    const { question, other } = loseSpeech(call)
+    if (cut) {
+      call.cutItems.add(cut.itemId)
+      call.playback.forget(cut.itemId)
+      send(call, truncateMessage(cut.itemId, cut.contentIndex, Math.min(cut.heardMs, cut.receivedMs)))
+      // What was not heard does not count as said: the talk of the call keeps only the heard part, marked.
+      call.voiceBuf = ""
+      pushChat(call, "voice", cutRecord(cut))
+      expireNote(call)
+      const id = `apex_cut_${++call.noteSeq}`
+      send(call, noteMessage(id, cutNote(cut)))
+      call.note = { id, armed: false }
+      deps.trace?.("cut")
     }
+    if (!resumeOn) return
+    const text = question ? (question.again ?? "") : (cut?.resumeText ?? "")
+    if (text === "") return
+    clearResume(call)
+    // Said again whole, with all that it is: cut once more, it is still a question that was not heard.
+    call.resume = { text, again: question !== undefined, question: !question && /\?\s*$/.test(cut?.text.trim() ?? ""), ...((question ?? other) ? { meta: question ?? other } : {}) }
+    armResume(call, deps.resumeMs ?? RESUME_MS)
   }
 
   function expireNote(call: Call): void {
@@ -660,7 +770,7 @@ export function createCallManager(deps: CallDeps): CallManager {
     if (call.resume !== pending || call.state.phase === "ended") return
     call.resume = undefined
     if (call.state.phase === "hearing" || call.responding || call.outbox.length > 0) return
-    say(call, sayMessages(call.target.protocol, null, pending.text), pending.again ? { tag: "permission" } : undefined)
+    say(call, sayMessages(call.target.protocol, null, pending.text), pending.meta)
     expireNote(call)
   }
 
@@ -682,6 +792,21 @@ export function createCallManager(deps: CallDeps): CallManager {
   function pushChat(call: Call, who: "person" | "voice", text: string): void {
     call.chat.push({ who, text })
     if (call.chat.length > 24) call.chat.splice(0, call.chat.length - 24)
+  }
+
+  /** GPT-Live: the question counts as heard once its words came out, from the end of the sound queued by then; any later talk of the voice is another subject. */
+  function noteLive(call: Call, text: string): void {
+    const live = call.liveAsk
+    if (!live) {
+      if (call.state.phase !== "speaking") call.soundings = []
+      return
+    }
+    live.text += text
+    const wanted = wordsOf(live.meta.essential ?? "")
+    const said = new Set(wordsOf(live.text))
+    if (said.size === 0 || wanted.filter((w) => said.has(w)).length < wanted.length * LIVE_SAID_SHARE) return
+    call.liveAsk = undefined
+    call.soundings = [{ n: ++call.responseNo, meta: live.meta, startAt: Math.max(call.playUntil, deps.now()), ms: 0, text: live.text, read: true }]
   }
 
   function apply(call: Call, event: CallEvent): void {
@@ -708,6 +833,8 @@ export function createCallManager(deps: CallDeps): CallManager {
         begin(call)
         return
       case "speech-started":
+        // What these words can answer is what was heard before they began. GPT-Live says "started" with every piece: only the first counts.
+        if (protocol !== "openai-live" || call.state.phase !== "hearing") call.heardAsk = heardNow(call)
         // Barge-in: what is playing stops now, and the old answer's remaining audio is dropped.
         if (deps.now() < call.greetingUntil) break
         // Realtime must be told where the person stopped hearing; a pending "go on" waits for what they say.
@@ -727,6 +854,8 @@ export function createCallManager(deps: CallDeps): CallManager {
         break
       case "response-started":
         flushVoice(call)
+        call.responseNo++
+        call.responseText = ""
         call.speaking = call.asking
         call.asking = undefined
         if (call.note) call.note.armed = true
@@ -738,6 +867,8 @@ export function createCallManager(deps: CallDeps): CallManager {
         break
       case "response-done":
         flushVoice(call)
+        // A question that ended without a sound (refused, cancelled) was not asked.
+        if (call.speaking?.tag === "permission" && !call.soundings.some((s) => s.n === call.responseNo)) call.askCuts.push({ essential: false, ...(call.speaking.ask ? { ask: call.speaking.ask } : {}) })
         call.responding = false
         call.speaking = undefined
         // The note about a cut lasts until the next answer that came out whole.
@@ -749,10 +880,18 @@ export function createCallManager(deps: CallDeps): CallManager {
       case "assistant-text":
         if (event.itemId && call.cutItems.has(event.itemId)) return
         if (event.itemId) call.playback.text(event.itemId, event.text)
+        if (protocol === "openai-live") noteLive(call, event.text)
+        else {
+          call.responseText += event.text
+          const sounding = call.soundings.at(-1)
+          if (sounding?.n === call.responseNo && sounding.read === undefined) sounding.text = call.responseText
+        }
         call.voiceBuf = `${call.voiceBuf}${event.text}`.slice(-1200)
         break
       case "committed":
         call.transcribing.set(event.id, deps.now())
+        call.utterances.set(event.id, call.heardAsk)
+        if (call.utterances.size > 16) call.utterances.delete(call.utterances.keys().next().value as string)
         // Someone is talking: whether it is something is known when the words come.
         if (call.resume?.timer) {
           clearTimeout(call.resume.timer)
@@ -771,7 +910,8 @@ export function createCallManager(deps: CallDeps): CallManager {
           call.lastTalk = deps.now()
           call.nudges = 0
           call.bye = undefined
-        }
+          noteAnswer(call, event.id !== undefined && call.utterances.has(event.id) ? call.utterances.get(event.id) : call.heardAsk, event.text, !event.final)
+        } else if (!event.final && call.answer) call.answer = { ...call.answer, words: call.answer.words + event.text }
         call.state = reduce(call.state, event, deps.now())
         if (event.final) pushChat(call, "person", event.text)
         if (event.final && call.resume) onWordsAfterCut(call, event.text)
@@ -787,6 +927,11 @@ export function createCallManager(deps: CallDeps): CallManager {
           const before = call.playUntil
           const chunkMs = pcm.length / ((CALL_RATE * 2) / 1000)
           call.playUntil = Math.max(call.playUntil, deps.now()) + chunkMs
+          if (protocol !== "openai-live") {
+            const last = call.soundings.at(-1)
+            if (last?.n === call.responseNo) last.ms += chunkMs
+            else call.soundings = [...call.soundings.slice(-7), { n: call.responseNo, meta: call.speaking, startAt: Math.max(before, deps.now()), ms: chunkMs, text: call.responseText }]
+          }
           if (event.itemId && !call.cutItems.has(event.itemId)) call.playback.audio(event.itemId, event.contentIndex ?? 0, chunkMs, deps.now(), before)
           call.playing = true
         }
@@ -841,7 +986,10 @@ export function createCallManager(deps: CallDeps): CallManager {
         }
         // Refused because the server had started an answer of its own: ask again when that one ends.
         if (/active_response/.test(event.code) && call.asked) {
-          call.outbox.unshift(call.asked.filter((m) => m.type === "response.create"))
+          const again = call.asked.filter((m) => m.type === "response.create")
+          if (call.asking) metas.set(again, call.asking)
+          call.asking = undefined
+          call.outbox.unshift(again)
           call.asked = undefined
           call.responding = true
           return
@@ -1074,6 +1222,13 @@ export function createCallManager(deps: CallDeps): CallManager {
           cutItems: new Set(),
           noteSeq: 0,
           askCuts: [],
+          soundings: [],
+          responseNo: 0,
+          responseText: "",
+          heardAsk: undefined,
+          utterances: new Map(),
+          answer: undefined,
+          liveAsk: undefined,
           voiceBuf: "",
           sure: cfg.vocabulary?.sure,
           maybe: cfg.vocabulary?.maybe,
@@ -1176,14 +1331,14 @@ export function createCallManager(deps: CallDeps): CallManager {
       return { snapshot: snapshot(call), delegations, ...(askCuts.length > 0 ? { askCuts } : {}) }
     },
 
-    result(id, spoken) {
+    result(id, spoken, meta) {
       const call = current
       if (!call || call.state.phase === "ended" || !call.seen.has(id)) return false
       call.pending.delete(id)
       call.lastTalk = deps.now()
       call.nudges = 0
       call.bye = undefined
-      if (spoken !== "") say(call, sayMessages(call.target.protocol, id, spoken))
+      if (spoken !== "") say(call, sayMessages(call.target.protocol, id, spoken), meta)
       return true
     },
 
@@ -1256,7 +1411,7 @@ export function createCallManager(deps: CallDeps): CallManager {
       if (!call || !call.seen.has(id) || call.responding || call.outbox.length > 0) return false
       if (call.state.phase !== "listening" && call.state.phase !== "speaking") return false
       if (deps.now() < call.playUntil + 1000) return false
-      say(call, sayMessages(call.target.protocol, id, line))
+      say(call, sayMessages(call.target.protocol, id, line), { keep: true })
       return true
     },
   }

@@ -3,8 +3,11 @@
  * person said and answers with what to say and what to do (core/voice/butler.ts). Here apex carries the actions out, over
  * the server's own HTTP API, and checks them: the model proposes, this file decides what is allowed.
  *
- *   - A permission is allowed only `once`, only after it was read out in this call, and only when the person's own words of
- *     that turn are a clear yes (`isYes`). One that a guard rule forces to ask is for the screen, never for the voice.
+ *   - A permission is allowed only `once`, and only when the person's own words, said after that very one was read out and heard, are a
+ *     clear yes (core/voice/consent.ts). One that a guard rule forces to ask is read and answered aloud like the others, with a yes the
+ *     code itself understands; `voice.call.forcedOnScreen` keeps those for the screen.
+ *   - One question at a time: permissions wait for their turn, and so does an order apex held back. apex words the question about a
+ *     permission itself, always; the butler never does.
  *   - No answer, or one that cannot be read: `turn` says so and the caller sends the words to the session as before.
  *   - Turns run one at a time, so an answer never meets a question it has not seen.
  */
@@ -19,9 +22,11 @@ import { defaultStateFile, readState } from "./model-tiers.js"
 import { serverJson, type ServerJson } from "./ui-server.js"
 import { callHooks, type CallHooks, type CallMemoryInput } from "./voice-call-hooks.js"
 import { messagesOf, progressOf, settled } from "./voice/call.js"
+import type { SpokenAnswer } from "./voice/consent.js"
+import { sentenceStart } from "./voice/interrupt.js"
 import { boardOf, BUTLER_AGENT_ID, callRecordOf, FORMAT_REMINDER, hangUpOf, isNo, isProse, isYes, verdictOf, openingOf, parseButler, recentOf, REFUSAL, resumeOf, reviewQuestion, shortSay, TRY_IT_NOTE, turnOf, type BoardLine, type ButlerAction, type ButlerReply } from "./voice/butler.js"
 import { risksOf } from "./voice/risk.js"
-import { isDelicate, readPermission, type Reading } from "./voice/permission-speech.js"
+import { isDelicate, partsOf, permissionRisks, readPermission, shorten, type Reading, type Reads } from "./voice/permission-speech.js"
 import { speechOf } from "./voice/spoken.js"
 
 /** A yes to a permission counts for the last one read out and for this long after. */
@@ -53,7 +58,9 @@ const CONFIRMED_SAY: readonly [string, string] = ["Vale, lo mando.", "Okay, send
 const DONE_SAY: readonly [string, string] = ["Hecho.", "Done."]
 const FAILED_SAY: readonly [string, string] = ["No he podido hacerlo.", "I could not do it."]
 /** Said when an order was held back and the butler could not say it itself. */
-const HELD_SAY: readonly [string, string] = ["Esa orden necesita que me la confirmes antes. ¿La hago?", "That order needs your confirmation first. Shall I go ahead?"]
+const HELD_SAY: readonly [(order: string) => string, (order: string) => string] = [(o) => `Esa orden necesita que me la confirmes antes${o ? `: «${o}»` : ""}. ¿La hago?`, (o) => `That order needs your confirmation first${o ? `: "${o}"` : ""}. Shall I go ahead?`]
+/** Longest permission or order shown whole to a model; more is shortened, with every dangerous step kept. */
+const SHOWN_MAX = 3000
 
 /** The work, or `fallback` when it throws or takes longer than `ms` (real time: it bounds the live server, not the model). */
 export async function soft<T>(work: (() => Promise<T>) | undefined, fallback: T, ms: number): Promise<T> {
@@ -79,12 +86,23 @@ export interface Ask {
   readonly forced?: boolean
 }
 
+/** A question of the call that waits for the person's yes. */
+export interface AskMeta {
+  readonly id: string
+  readonly tag: "permission" | "order"
+  /** What must have been heard for a yes to count. */
+  readonly essential: string
+  /** The short form to say again. */
+  readonly again: string
+}
+
 export interface ButlerServer {
   /** Creates the hidden session with the first free model. Null: it could not. */
   open(): Promise<string | null>
   prompt(sessionID: string, text: string): Promise<boolean>
   messages(sessionID: string): Promise<unknown>
   info(sessionID: string): Promise<{ title: string; directory: string } | null>
+  /** Throws when the list cannot be read: it is not an empty one. */
   permissions(sessionID: string): Promise<Ask[]>
   questions(sessionID: string): Promise<Ask[]>
   allow(sessionID: string, id: string, allow: boolean): Promise<boolean>
@@ -139,21 +157,25 @@ export interface TurnResult {
   readonly hangUp: boolean
   /** The butler wants the results of `sent` back (`resume`) before anyone hears them. */
   readonly then?: string
+  /** `say` ends in this question of apex's own. */
+  readonly ask?: AskMeta
 }
 
 export interface Butler {
-  /** What the person said. `heard`: those are their own transcribed words; false: only the voice model's reading, which never allows a permission. Null: no usable answer. */
-  turn(words: string, reading: string, heard?: boolean, hints?: readonly string[], chat?: readonly string[]): Promise<TurnResult | null>
+  /** What the person said. `heard`: those are their own transcribed words; false: only the voice model's reading, which never allows a permission. `answer`: the
+   *  part of them that follows a question of the call, and which one; null: none does, so they answer no question. Left out (a caller that
+   *  does not know when things sounded): the words are taken for the answer to the question that is open. Null result: no usable answer. */
+  turn(words: string, reading: string, heard?: boolean, hints?: readonly string[], chat?: readonly string[], answer?: SpokenAnswer | null): Promise<TurnResult | null>
   /** All the work of a turn with `then` is back (told with `done`): the next step. Null: no usable answer. */
   resume(then: string): Promise<TurnResult | null>
   /** A session finished; `told`: the person already heard it. Costs no model call. */
   done(sessionID: string, spoken: string, told: boolean): void
-  /** A session waits for the person. The spoken question, or null. Each one is asked once. */
+  /** A session waits for the person. The spoken question, or null (nothing new, or another question is still open). */
   asks(sessionID: string): Promise<string | null>
-  /** What the last permission question said first, and the short form to say again (essentials and the question). */
-  lastAsk?(): { essential: string; again: string } | undefined
+  /** The permission question `asks` gave last: its id, what it says first and the short form to say again. Undefined: it was the butler's own words. */
+  lastAsk?(): AskMeta | undefined
   /** The question about a permission was cut off by something that was no answer, before the essentials were heard and with the request not on view: it counts as not read. */
-  unread?(): void
+  unread?(ask?: string): void
   /** The question was cut off but the person has the request in front of them, or heard the essentials: a clear yes or no counts; anything else gets the essentials again. */
   cutAsk?(): void
   /** A permission of that session is known and the person may answer it aloud (not screen-only). */
@@ -161,21 +183,37 @@ export interface Butler {
   close(): void
 }
 
+/** What waits for the person, as this call knows it. */
+interface Known extends Ask {
+  readonly kind: "permission" | "question"
+  /** The session it was looked up through (it may be of one of its subagents). */
+  readonly root: string
+  /** Times it was brought up. One that another took the place of may be brought up once more (`owed`). */
+  told: number
+  owed?: boolean
+  read?: Reads
+}
+
 export function createButler(deps: ButlerDeps, origin: { sessionID: string; directory: string }, lang: string): Butler {
   const { server } = deps
   const news: string[] = []
-  const known = new Map<string, Ask & { kind: "permission" | "question"; told: boolean; toldAt?: number; toldMs?: number }>()
-  /** The permission read out last: a yes counts for it alone, and only for ASK_TTL_MS. */
-  let lastTold = ""
-  let lastRead: { essential: string; again: string } | undefined
+  const known = new Map<string, Known>()
+  /** Permissions answered in this call: a list read a moment earlier may still carry them. */
+  const settledIds = new Set<string>()
+  /** The question that is open: a yes counts for it alone, and only for ASK_TTL_MS. `turn`: the turn it was asked in. */
+  let current: { readonly known: Known; at: number; turn: number; unread: boolean } | undefined
+  /** What `asks` gave last was apex's reading of this permission. */
+  let lastRead: Known | undefined
   const board = new Map<string, BoardLine>()
   const jobs = new Map<string, number>()
   /**
    * Risky orders the review did not clear: by order key, with the turn of the person they were held in and the order itself.
    * `soft`: the only risk is that the words touch credentials (an order that reads); those wait a few turns for a yes and
-   * take a mangled one. Orders that delete, publish, spend or send wait for the very next turn and need the word itself.
+   * take a mangled one. Orders that delete, publish, spend or send wait for the very next turn and need the word itself. One at a time:
+   * a yes is for the one the person was asked about.
    */
-  const held = new Map<string, { id: string; turn: number; reason: string; action: ButlerAction; soft: boolean; line: string }>()
+  interface Hold { readonly id: string; turn: number; askedAt: number; readonly reason: string; readonly action: ButlerAction; readonly soft: boolean; readonly line: string }
+  const held = new Map<string, Hold>()
   const live = (h: { turn: number; soft: boolean }): boolean => turnNo - h.turn <= (h.soft ? SOFT_HOLD_TURNS : 1)
   /** The person's own recent words, for the advisor: what they asked, in their words. */
   const asked: string[] = []
@@ -191,8 +229,11 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
   let turnNo = 0
   let session: string | null = null
   let closed = false
-  /** An order was held back in the answer being carried out. */
-  let heldNow = false
+  /** The held order the answer being carried out must ask about, and the permission it must ask again. */
+  let holdToAsk: Hold | undefined
+  let askAgain: Known | undefined
+  /** The part of the person's words that follows a question (see `turn`), for the turn being carried out. */
+  let answer: SpokenAnswer | null | undefined
   let chain: Promise<unknown> = Promise.resolve()
 
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
@@ -258,6 +299,34 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
   const full = (target?: string): boolean => jobs.size >= MAX_BUSY && !(target !== undefined && jobs.has(target))
   const FULL = { line: `[failed] ${MAX_BUSY} sessions are already at work: wait for one to end`, look: true }
 
+  /** What a model may see of a permission or an order: with no secret, and shortened without losing a danger. Undefined: no redaction, nothing. */
+  const shown = (line: string): string | undefined => {
+    const clean = deps.redact?.(line)
+    return clean === undefined || clean.length <= SHOWN_MAX ? clean : shorten(clean, SHOWN_MAX)
+  }
+  const shownLine = (a: Ask): string => {
+    const line = shown(a.line)
+    const message = a.message ? deps.redact?.(a.message) : undefined
+    return `${line ?? `${partsOf(a.line).action || "request"} (details hidden: no redaction)`}${message ? ` (${message})` : ""}`
+  }
+  const askMeta = (k: Known): AskMeta => ({ id: k.id, tag: "permission", essential: k.read?.essential ?? "", again: k.read?.again ?? "" })
+  /** The permission is the open question from now on. The one it takes the place of is owed another turn. */
+  function openAsk(k: Known): void {
+    if (current && current.known.id !== k.id && current.known.kind === "permission" && known.has(current.known.id) && current.known.told < 2) current.known.owed = true
+    current = { known: k, at: deps.now(), turn: turnNo, unread: false }
+  }
+  /** It no longer waits. If it was only missing from one read of the list, it is a new one when it comes back. */
+  const forget = (k: Known): void => {
+    known.delete(k.id)
+    if (current?.known.id === k.id) current = undefined
+  }
+  const settle = (k: Known): void => {
+    settledIds.add(k.id)
+    forget(k)
+  }
+  /** The person's words are a clear yes to that question: said after it was heard, in its minute. */
+  const yesTo = (hold: Hold, words: string): boolean => (answer === undefined ? isYes(words, hold.soft) : answer !== null && answer.ask === hold.id && answer.read && isYes(answer.words, hold.soft))
+
   const orderKey = (kind: string, where: string, text: string): string => `${kind}|${where}|${text.toLowerCase().replace(/\s+/g, " ").trim()}`
   const heldLine = (id: string, risks: readonly string[], reason: string): string =>
     `[held] id ${id}: NOT carried out, it looks risky (${risks.join(", ") || "reviewed"}): ${reason}. Tell the person what it would do and ask. Only after their next words are a clear yes: {"type":"confirm","id":"${id}"}.`
@@ -268,8 +337,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
    * are a clear yes and the butler confirms it by id (or repeats that very order). Null: carry it out. Ordinary orders never get here with a risk, so
    * they never wait. In a plan step nobody spoke (`words` is ""): a held order stays held.
    */
-  async function gate(action: ButlerAction, kind: string, where: string, text: string, words: string): Promise<{ line: string; look: true } | null> {
-    const risks = risksOf(text)
+  async function gate(action: ButlerAction, kind: string, where: string, text: string, words: string, risks = risksOf(text)): Promise<{ line: string; look: true } | null> {
     if (risks.length === 0) return null
     const key = orderKey(kind, where, text)
     if (key === cleared) {
@@ -279,23 +347,34 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
     const hold = held.get(key)
     if (hold && !live(hold)) held.delete(key)
     else if (hold) {
-      if (words !== "" && hold.turn < turnNo && isYes(words, hold.soft)) {
+      if (words !== "" && hold.turn < turnNo && yesTo(hold, words)) {
         held.delete(key)
         return null
       }
+      holdToAsk = hold
       return { line: heldLine(hold.id, risks, hold.reason), look: true }
     }
+    const other = [...held.values()].find((h) => live(h) && h.turn === turnNo)
+    if (other) return { line: `[failed] NOT carried out: it looks risky too (${risks.join(", ")}) and ${other.id} already waits for the person's yes. They are asked one at a time: send this one again after that`, look: true }
+    // The advisor sees it whole or shortened with every danger kept, and a permission with no secret.
+    const reviewed = kind === "permission" ? (shown(text) ?? "(details hidden: no redaction)") : text
     let verdict: { ok: boolean; reason: string } | null = null
     if (server.review) {
       let timer: ReturnType<typeof setTimeout> | undefined
-      verdict = await Promise.race([server.review(origin.sessionID, { kind, text, risks, asked: asked.slice(-3), yes: words !== "" && isYes(words), ...(backAsked !== "" ? { question: backAsked } : {}) }).catch(() => null), new Promise<null>((done) => (timer = setTimeout(() => done(null), deps.reviewMs ?? REVIEW_MS)))])
+      verdict = await Promise.race([server.review(origin.sessionID, { kind, text: reviewed, risks, asked: asked.slice(-3), yes: words !== "" && isYes(words), ...(backAsked !== "" ? { question: backAsked } : {}) }).catch(() => null), new Promise<null>((done) => (timer = setTimeout(() => done(null), deps.reviewMs ?? REVIEW_MS)))])
       clearTimeout(timer)
     }
     if (verdict?.ok) return null
     const reason = verdict ? verdict.reason || "the advisor objects" : server.review ? "the advisor did not answer in time" : "the advisor is off"
     const id = `h${++holds}`
-    held.set(key, { id, turn: turnNo, reason, action, soft: risks.every((r) => r === "touches credentials"), line: clipLine(text, 120) })
-    heldNow = true
+    // One at a time: an older order nobody answered gives way, and a permission that was being asked waits for its next turn.
+    held.clear()
+    if (current?.known.kind === "permission") {
+      if (current.known.told < 2) current.known.owed = true
+      current = undefined
+    }
+    holdToAsk = { id, turn: turnNo, askedAt: deps.now(), reason, action, soft: risks.every((r) => r === "touches credentials"), line: shorten(deps.redact?.(text) ?? "", 120, spanish) }
+    held.set(key, holdToAsk)
     return { line: heldLine(id, risks, reason), look: true }
   }
 
@@ -361,38 +440,47 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         return (await server.stop(target)) ? { line: `[done] ${target} was stopped` } : { line: `[failed] ${target} was not running` , look: true }
       case "permission": {
         const p = known.get(action.id)
-        if (!p || p.kind !== "permission" || !p.told) return { line: `[failed] no permission ${action.id} was read out to the person`, look: true }
+        if (!p || p.kind !== "permission" || p.told === 0) return { line: `[failed] no permission ${action.id} was read out to the person`, look: true }
         if (action.allow && p.screenOnly) return { line: "[failed] that permission is only for the screen", look: true }
-        if (action.allow) {
-          // A yes the code understands. When it cannot tell (another language, a mangled word) the butler's judgement of the person's own
-          // words counts only for an ordinary permission, in the turn right after it was read out; never when the code sees a doubt, a
-          // condition or a no, and never for what risks.ts marks.
-          if (lastTold !== p.id || deps.now() - (p.toldMs ?? 0) > ASK_TTL_MS) return { line: "[failed] a yes counts only for the last permission read out, and only for a minute: ask it again", look: true }
-          const verdict = verdictOf(words)
-          const judged = verdict === "unknown" && words !== "" && !isDelicate(p.line, p.forced === true) && p.toldAt !== undefined && turnNo === p.toldAt + 1
-          if (verdict !== "yes" && !judged) return { line: "[failed] the person's words are not a clear yes: ask again, with the question that says what it does and how to answer", look: true }
+        // The person's yes to the held question about this very permission was checked where it was released.
+        if (action.allow && cleared !== orderKey("permission", p.id, p.line)) {
+          // A yes the code understands, said after this permission was read out and heard. When it cannot tell (another language, a mangled
+          // word) the butler's judgement of the person's own words counts only for an ordinary permission, in the turn right after it was
+          // read out; never when the code sees a doubt, a condition or a no, and never for what is delicate.
+          const to = answer === undefined ? (current?.known.id === p.id && !current.unread ? words : "") : answer?.ask === p.id && answer.read ? answer.words : ""
+          const open = current?.known.id === p.id && deps.now() - current.at <= ASK_TTL_MS
+          const verdict = to === "" ? "unsure" : verdictOf(to)
+          const judged = verdict === "unknown" && !isDelicate(p.line, p.forced === true) && turnNo === current!.turn + 1
+          if (!open || (verdict !== "yes" && !judged)) {
+            askAgain = p
+            return { line: `[failed] not allowed: a yes counts only when it is clear, for the last permission read out, said after hearing it and within a minute. apex is asking about ${p.id} again itself`, look: false }
+          }
         }
-        const stop = action.allow ? await gate(action, "permission", p.id, p.line, words) : null
+        const risks = [...new Set([...permissionRisks(p.line), ...risksOf(p.message ?? "")])]
+        const stop = action.allow ? await gate(action, "permission", p.id, p.line, words, risks) : null
         if (stop) return stop
         if (!(await server.allow(p.sessionID, p.id, action.allow))) {
-          known.delete(p.id)
+          settle(p)
           // Answered on the screen first (or gone): not an error, the person just hears that it is settled.
           return { line: "[done] that permission was already answered, probably on the screen: tell the person it is settled", look: true }
         }
-        known.delete(p.id)
+        settle(p)
         return { line: `[done] permission ${action.allow ? "allowed once" : "denied"}` }
       }
       case "answer": {
         const q = known.get(action.id)
-        if (!q || q.kind !== "question" || !q.told) return { line: `[failed] there is no question ${action.id}`, look: true }
+        if (!q || q.kind !== "question" || q.told === 0) return { line: `[failed] there is no question ${action.id}`, look: true }
         if (!(await server.answer(q.sessionID, q.id, action.answer))) return { line: "[failed] the answer does not fit the question's fields, or it is no longer waiting", look: true }
-        known.delete(q.id)
+        settle(q)
         return { line: "[done] answered" }
       }
       case "confirm": {
         const [key, hold] = [...held].find(([, h]) => h.id === action.id) ?? []
         if (key === undefined || !hold || !live(hold) || hold.turn >= turnNo) return { line: `[failed] no order ${action.id} waits for a yes`, look: true }
-        if (!isYes(words, hold.soft)) return { line: "[failed] the person's words are not a clear yes: ask again", look: true }
+        if (!yesTo(hold, words)) {
+          holdToAsk = hold
+          return { line: "[failed] the person's words are not a clear yes to that question: ask again", look: true }
+        }
         held.delete(key)
         cleared = key
         const out = await act(hold.action, words)
@@ -405,9 +493,12 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
   }
 
   /** One answer of the butler carried out, lookups included. `words` is "" when nobody spoke. */
-  const run = (words: string, prompt: () => string, heard = true): Promise<TurnResult | null> =>
+  const run = (words: string, prompt: () => string, heard = true, to?: SpokenAnswer | null): Promise<TurnResult | null> =>
       inTurn(async () => {
         await ready
+        answer = to
+        holdToAsk = undefined
+        askAgain = undefined
         if (words !== "") {
           turnNo++
           record.push(`person said (machine transcription, may be misheard): ${clipLine(words, 400)}`)
@@ -418,7 +509,33 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         const sent: Sent[] = []
         let hangUp = false
         let then: string | undefined
-        const result = (say: string): TurnResult => ({ say, sent, hangUp, ...(then !== undefined && sent.length > 0 ? { then } : {}) })
+        const result = (say: string, ask?: AskMeta): TurnResult => ({ say, sent, hangUp, ...(then !== undefined && sent.length > 0 ? { then } : {}), ...(ask ? { ask } : {}) })
+        /** The permission these words were said about, if any: while it is not settled, the call must end in its question again. */
+        const about = words !== "" && current?.known.kind === "permission" && !current.known.screenOnly && (to === undefined ? current.turn === turnNo - 1 : to?.ask === current.known.id) ? current.known : undefined
+        /** What the person hears at the end of the turn. A question that a yes would answer is worded, or closed, by apex. */
+        const ending = (say: string): TurnResult => {
+          if (askAgain) {
+            openAsk(askAgain)
+            return result(said("", askAgain.read?.again), askMeta(askAgain))
+          }
+          if (holdToAsk) {
+            const hold = holdToAsk
+            hold.turn = turnNo
+            hold.askedAt = deps.now()
+            const short = shortSay(say)
+            const line = said(short.includes("?") ? short : `${short} ${HELD_SAY[spanish ? 0 : 1](hold.line)}`.trim())
+            // All but the question itself must be heard; when there is no more than the question, most of it.
+            const start = sentenceStart(line, line.length - 1)
+            return result(line, { id: hold.id, tag: "order", essential: line.slice(0, start > 0 ? start : Math.ceil(line.length * 0.66)).trim(), again: line })
+          }
+          if (about && known.has(about.id) && current?.known === about && sent.length === 0 && !hangUp && say.trim() !== "") {
+            // The butler explained, or asked in its own words: the question that a yes answers is apex's.
+            openAsk(about)
+            const told = shortSay(say, 250).split(/(?<=[.!?…])\s+/).filter((part) => !part.includes("?")).join(" ")
+            return result(said(told, about.read?.again), askMeta(about))
+          }
+          return result(said(say))
+        }
         if (words !== "") {
           // Decided by code, no model call: the end of the call, and the yes or no to an order that waits for one.
           if (hangUpOf(words) === "sure") {
@@ -426,7 +543,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
             return result(said(BYE_SAY[spanish ? 0 : 1]))
           }
           const waiting = [...held].filter(([, h]) => h.turn < turnNo).sort((a, b) => b[1].turn - a[1].turn)[0]
-          if (waiting && isYes(words, waiting[1].soft)) {
+          if (waiting && yesTo(waiting[1], words)) {
             const [key, hold] = waiting
             held.delete(key)
             cleared = key
@@ -436,6 +553,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
               sent.push(out.sent)
               record.push(`work handed to a session (${clipLine(out.sent.title, 60) || out.sent.sessionID}): ${clipLine(out.sent.text, 300) || "followed only"}`)
             }
+            if (holdToAsk || askAgain) return ending("")
             news.push(`[done] the person said yes to the held order ${hold.id} and apex carried it out: ${out.line}. It was settled by apex, do not ask again.`)
             return result(said(out.sent ? CONFIRMED_SAY[spanish ? 0 : 1] : out.line.startsWith("[failed]") ? FAILED_SAY[spanish ? 0 : 1] : DONE_SAY[spanish ? 0 : 1]))
           }
@@ -453,13 +571,12 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
             return result(said(HANG_ASK[spanish ? 0 : 1]))
           }
         }
-        heldNow = false
         let reply = await ask(prompt())
         // A refusal the butler cannot back up: sessions can try more than it sees.
         if (reply && words !== "" && heard && reply.actions.length === 0 && REFUSAL.test(reply.say)) reply = (await ask(TRY_IT_NOTE, false)) ?? reply
         for (let round = 1; reply; round++) {
           then = reply.then ?? then
-          heldNow = false
+          holdToAsk = undefined
           const back: string[] = []
           let look = false
           for (const action of reply.actions) {
@@ -474,21 +591,25 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
             if (out.look) look = true
             back.push(out.line)
           }
-          if (!look || round >= MAX_ROUNDS) {
+          // apex asks about a permission again by itself: no more talk about it is needed from the butler.
+          if (!look || round >= MAX_ROUNDS || askAgain) {
             news.push(...back)
-            return result(said(look && heldNow ? HELD_SAY[spanish ? 0 : 1] : reply.say))
+            return ending(look && holdToAsk ? "" : reply.say)
           }
+          const waits: Hold | undefined = holdToAsk
           const next = await ask(back.join("\n"))
           // Work that was already sent is not sent twice by a fallback. A held order is never announced as sent.
-          if (!next) return heldNow ? result(said(HELD_SAY[spanish ? 0 : 1])) : sent.length > 0 ? result(said(reply.say)) : null
+          if (!next) return waits ? ending("") : sent.length > 0 ? result(said(reply.say)) : null
+          // The question about the held order comes with the next answer.
+          if (waits && next.actions.length === 0) return ending(next.say)
           reply = next
         }
         return null
       })
 
   const spanish = /^es\b/i.test(lang)
-  const said = (raw: string): string => {
-    const say = shortSay(raw)
+  const said = (raw: string, question = ""): string => {
+    const say = `${shortSay(raw)} ${question}`.trim()
     backAsked = say.includes("?") ? say : ""
     if (say !== "") record.push(`the assistant told the person: ${clipLine(say, 300)}`)
     return say
@@ -501,7 +622,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
   }
 
   return {
-    turn: (words, reading, spoken = true, hints = [], chat = []) => run(spoken ? words : "", () => turnOf(words, reading, heard(), spoken, hints, chat), spoken),
+    turn: (words, reading, spoken = true, hints = [], chat = [], to) => run(spoken ? words : "", () => turnOf(words, reading, heard(), spoken, hints, chat), spoken, to),
     resume: (then) => run("", () => resumeOf(then, heard())),
 
     done(sessionID, spoken, told) {
@@ -517,39 +638,59 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
     },
 
     async asks(sessionID) {
-      const [permissions, questions] = await Promise.all([server.permissions(sessionID), server.questions(sessionID)])
-      const fresh = [...permissions.map((p) => ({ ...p, kind: "permission" as const })), ...questions.map((q) => ({ ...q, kind: "question" as const }))].filter((a) => !known.has(a.id))
-      if (fresh.length === 0) return null
-      for (const a of fresh) known.set(a.id, { ...a, told: false })
+      const busy = (): boolean => (current !== undefined && !current.unread && deps.now() - current.at <= ASK_TTL_MS) || [...held.values()].some((h) => live(h) && deps.now() - h.askedAt <= ASK_TTL_MS)
+      /** What waits now. Anything known that is no longer there was answered on the screen. */
+      const look = async (): Promise<Known[]> => {
+        const [permissions, questions] = await Promise.all([server.permissions(sessionID), server.questions(sessionID)])
+        const waiting = [...permissions.map((p) => ({ ...p, kind: "permission" as const })), ...questions.map((q) => ({ ...q, kind: "question" as const }))].filter((a) => !settledIds.has(a.id))
+        for (const k of [...known.values()]) if (k.root === sessionID && !waiting.some((a) => a.id === k.id)) forget(k)
+        for (const a of waiting) if (!known.has(a.id)) known.set(a.id, { ...a, root: sessionID, told: 0 })
+        return waiting.map((a) => known.get(a.id)!)
+      }
+      /** One question at a time: the dangerous permissions first, then the others, then what is only told; last, one that had to give way. */
+      const pick = (list: readonly Known[]): Known | undefined => {
+        if (current?.unread && list.includes(current.known)) return current.known
+        if (busy()) return undefined
+        const fresh = list.filter((k) => k.told === 0)
+        const aloud = fresh.filter((k) => k.kind === "permission" && !k.screenOnly)
+        return aloud.find((k) => isDelicate(k.line, k.forced === true)) ?? aloud[0] ?? fresh[0] ?? list.find((k) => k.owed && k !== current?.known)
+      }
+      if (!pick(await look())) return null
       return inTurn(async () => {
         await ready
-        const reply = await ask([...news.splice(0), ...fresh.map((a) => `[${a.kind}] id ${a.id}${a.screenOnly ? " (screen only)" : ""}${a.forced ? " (a guard rule asks)" : ""}, session ${a.sessionID}: ${a.line}`)].join("\n"))
-        // A permission that is delicate (what risk.ts marks, or a guard rule forced it to ask) is read by apex itself: what really runs, in which
-        // session, with no secret and the dangerous part kept. The butler's own words are only for the ordinary ones.
-        const delicate = fresh.find((a) => a.kind === "permission" && !a.screenOnly && isDelicate(a.line, a.forced === true))
-        const title = delicate ? ((await server.info(delicate.sessionID).catch(() => null))?.title ?? "") : ""
-        const first = fresh.find((a) => a.kind === "permission" && !a.screenOnly)
-        const read = first ? readPermission(lang, { line: first.line, sessionTitle: title || ((await server.info(first.sessionID).catch(() => null))?.title ?? ""), reading: deps.reading?.() ?? "brief", redact: deps.redact ?? (() => undefined) }) : undefined
-        if (read) lastRead = { essential: read.essential, again: read.again }
-        const spoken = delicate ? read?.spoken : undefined
-        if (!spoken && (!reply || reply.say === "")) return null
+        // Again: a turn that ended meanwhile may have settled it.
+        const next = closed ? undefined : pick(await look())
+        if (!next) return null
+        if (next.kind === "permission" && !next.screenOnly) {
+          // apex reads it itself, always: what really runs, in which session, as voice.call.permissionReading says, with no secret and no
+          // danger left out. The butler is told, without a model call: nobody waits for it.
+          const title = (await server.info(next.sessionID).catch(() => null))?.title ?? ""
+          next.read = readPermission(lang, { line: next.line, sessionTitle: title, reading: deps.reading?.() ?? "brief", redact: deps.redact ?? (() => undefined) })
+          if (next.told === 0) news.push(`[permission] id ${next.id}${next.forced ? " (a guard rule asks)" : ""}, session ${next.sessionID}: ${shownLine(next)}. apex read it out and asked for the yes.`)
+          next.told++
+          next.owed = false
+          openAsk(next)
+          lastRead = next
+          return said("", next.read.spoken)
+        }
+        next.told++
+        lastRead = undefined
+        const reply = await ask([...news.splice(0), `[${next.kind}] id ${next.id}${next.screenOnly ? " (screen only)" : ""}${next.forced ? " (a guard rule asks)" : ""}, session ${next.sessionID}: ${next.kind === "permission" ? shownLine(next) : (deps.redact?.(next.line) ?? next.line)}`].join("\n"))
+        if (!reply || reply.say === "") return null
         // Actions are ignored here: nobody has answered yet.
-        for (const a of fresh) known.set(a.id, { ...a, told: true, toldAt: turnNo, toldMs: deps.now() })
-        const last = [...fresh].reverse().find((a) => a.kind === "permission")
-        if (last) lastTold = last.id
-        return spoken ?? reply!.say
+        if (next.kind === "question") openAsk(next)
+        return said(reply.say)
       })
     },
 
-    lastAsk: () => lastRead,
-    unread() {
-      for (const [id, a] of known) if (a.kind === "permission" && a.told) known.delete(id)
-      lastTold = ""
+    lastAsk: () => (lastRead ? askMeta(lastRead) : undefined),
+    unread(id) {
+      if (current && (id === undefined || id === current.known.id)) current.unread = true
     },
     cutAsk() {
-      news.push("[note] your question about a permission was cut off by the person's voice. They may have the request on their screen: a clear yes or no from them counts for it. If their words are neither, say only the essentials again and ask, unless they say they already read it or ask you to skip it (then say nothing and wait); read it all again only if they ask.")
+      news.push("[note] your question about a permission was cut off by the person's voice. They may have the request on their screen: a clear yes or no from them counts for it. If their words are neither, answer them in a few words: apex says the essentials and the question again after yours. If they say they already read it or ask you to skip it, say nothing and wait.")
     },
-    canAnswer: (sessionID) => [...known.values()].some((a) => a.kind === "permission" && a.sessionID === sessionID && !a.screenOnly),
+    canAnswer: (sessionID) => current?.known.kind === "permission" && current.known.sessionID === sessionID && known.has(current.known.id),
 
     close() {
       if (closed) return

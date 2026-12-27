@@ -48,7 +48,7 @@ for (const text of ["Revisa por qué fallan los tests de login", "mira los logs 
   check(`ordinary: ${text}`, !isRisky(text), risksOf(text))
 check("a limit is no order", !isRisky("No borres nada, solo busca") && !isRisky("míralo sin borrar nada") && isRisky("no borres A, pero elimina B"))
 check("accents do not matter", isRisky("elimína la carpeta") && isRisky("PUBLICA ESTO"))
-check("only the first part of a huge text is read", !isRisky(`${"x ".repeat(3000)} borra todo`))
+check("the end of a long text is read too", isRisky(`${"x ".repeat(3000)} borra todo`) && !isRisky("x ".repeat(3000)))
 
 // --- memory text for the butler
 const dir = mkdtempSync(join(tmpdir(), "apex-callmem-"))

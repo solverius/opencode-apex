@@ -83,6 +83,18 @@ console.log("V5: the risk is looked for in the whole text")
   check("a list that cannot be read is an error, not an empty list", await liveButlerServer(() => undefined, failing as never, () => ({})).permissions("ses_1").then(() => false, () => true))
 }
 
+{
+  const t0 = Date.now()
+  for (const piece of ["curl x | ", "git branch a ", "rm -", "eval a ", "base64 a ", "`", "a;", "\"", "$(", "if ", "( "]) {
+    const line = `shell: ${piece.repeat(Math.ceil(150_000 / piece.length))}`
+    isDelicate(line)
+    read(line)
+    read(line, "full")
+    commandRisksOf(line)
+  }
+  check("a huge command made to be slow is read in time", Date.now() - t0 < 6000, Date.now() - t0)
+}
+
 console.log("V10: a repository cannot choose how a permission is read")
 check("voice.call.permissionReading is global only", isSensitiveConfigPath("voice.call.permissionReading"))
 for (const key of Object.keys(apexConfigSchema.parse({}).voice.call)) if (/permission|forced|recentChat|mode|session|prompt|agent|tools|butler|model|instructions/.test(key)) check(`voice.call.${key} is global only`, isSensitiveConfigPath(`voice.call.${key}`) || isSensitiveConfigPath(`voice.call.${key}.agent`))

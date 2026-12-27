@@ -25,10 +25,11 @@ import { createConsent, type Consent } from "./voice-call-consent.js"
 import { loadPersona, runVoiceTool, VOICE_TOOLS_AT_ONCE, type Persona, type PersonaPort } from "./voice-call-persona.js"
 import { modeOf, type CallMode } from "./voice/persona.js"
 import { recentChat } from "./voice/chat.js"
-import { activeSessions, createButler, soft, lastActiveSession, liveButlerServer, type Butler, type Sent, type TurnResult } from "./voice-call-butler.js"
+import { activeSessions, createButler, soft, lastActiveSession, liveButlerServer, type AskMeta, type Butler, type Sent, type TurnResult } from "./voice-call-butler.js"
 import { callDaemonPort, type CallDaemonPort } from "./voice-call-client.js"
 import { failureSpeech, lastSaid, messagesOf, progressOf, RESULT_SPEECH_MAX, settled, type CallSnapshot } from "./voice/call.js"
 import { doingOf, fromSession, promptOf, speechOf, uncheckedLine, WAIT_FIRST_MS, waitGap, waitLine, type Doing } from "./voice/spoken.js"
+import type { SpokenAnswer } from "./voice/consent.js"
 import { isRisky } from "./voice/risk.js"
 import { publicTarget, resolveCallTarget, type ResolveResult } from "./voice/call-config.js"
 import { APEX_VERSION } from "./version.js"
@@ -111,7 +112,12 @@ interface Handed {
   readonly hints?: readonly string[]
   /** The talk since the last request (core/voice/chat.ts). */
   readonly chat?: readonly string[]
+  /** The words that follow a question of the call, and which one (daemon/call.ts). Absent: they answer none. */
+  readonly answer?: SpokenAnswer
 }
+
+/** What the daemon is told about a line that is a question: whose words after it are the answer, and what to say if it is cut. */
+const metaBody = (ask: AskMeta | undefined): Record<string, string> => (ask ? { tag: ask.tag, ask: ask.id, essential: ask.essential, again: ask.again } : {})
 
 /** The one call of this OpenCode process. */
 export interface CallStore {
@@ -195,13 +201,16 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     const reading = d.request !== "" ? [d.reading, named].filter(Boolean).join("; ") : (d.reading ?? "")
     // The recent talk, as context only: through the redaction engine (without one nothing is added), cut again here, and off with voice.call.recentChat.
     const chat = chatFor(d)
-    const turn = call.butler ? await call.butler.turn(request, reading, d.heard !== false, d.hints ?? [], chat).catch(() => null) : null
+    // A permission's card in front of the person's eyes counts as read, whatever was heard of it. A held order has no card.
+    const answer: SpokenAnswer | null = d.answer ? { ...d.answer, read: d.answer.read || (d.answer.tag === "permission" && inView(call)) } : null
+    const turn = call.butler ? await call.butler.turn(request, reading, d.heard !== false, d.hints ?? [], chat, answer).catch(() => null) : null
     if (call.stopped) return
     // Mode session: a question about a permission is waiting for the person's words, which code reads (core/voice-call-consent.ts).
     if (!call.butler && call.consent) {
-      const handled = await call.consent.turn(request, d.heard !== false).catch(() => null)
+      const handled = await call.consent.turn(request, d.heard !== false, answer).catch(() => null)
       if (handled !== null) {
-        if (!call.stopped) await tell(call, "result", id, handled)
+        const open = call.consent.lastAsk()
+        if (!call.stopped) await tell(call, "result", id, handled, open?.again === handled ? open : undefined)
         return
       }
     }
@@ -223,8 +232,8 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   }
 
   /** Words for the call. Never after it ended: another call may be running by then. */
-  async function tell(call: Running, action: "say" | "result" | "bye", id: string, text: string): Promise<void> {
-    if (!call.stopped && (text !== "" || action !== "say")) await deps.daemon.post(action, action === "bye" ? { text } : { id, text }, false)
+  async function tell(call: Running, action: "say" | "result" | "bye", id: string, text: string, ask?: AskMeta): Promise<void> {
+    if (!call.stopped && (text !== "" || action !== "say")) await deps.daemon.post(action, action === "bye" ? { text } : { id, text, ...metaBody(ask) }, false)
   }
 
   /** What the butler decided: its work is followed and read out, or handed back to it when it had a plan. */
@@ -232,10 +241,10 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     let turn = first
     for (let step = 1; ; step++) {
       if (turn.hangUp && turn.sent.length === 0) return tell(call, "bye", id, turn.say)
-      if (turn.sent.length === 0) return tell(call, "result", id, turn.say)
+      if (turn.sent.length === 0) return tell(call, "result", id, turn.say, turn.ask)
       const plan = step <= MAX_STEPS ? turn.then : undefined
       // Goodbye with work just sent: it goes on in its sessions.
-      await tell(call, turn.hangUp ? "bye" : "say", id, turn.say)
+      await tell(call, turn.hangUp ? "bye" : "say", id, turn.say, turn.ask)
       if (plan !== undefined) call.plans++
       let next: TurnResult | null = null
       let results: string[]
@@ -306,9 +315,8 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
           if (call.stopped || deps.now() - began < PERMISSION_AFTER_MS) continue
           const question = call.butler ? await call.butler.asks(sessionID).catch(() => null) : call.consent ? await call.consent.asks(sessionID).catch(() => null) : null
           if (question && !call.stopped) {
-            const read = call.butler?.lastAsk?.() ?? call.consent?.lastAsk()
-            // The daemon knows this speech is a permission question: if it is cut off it says so, and what to say again.
-            await deps.daemon.post("say", { text: question, tag: "permission", ...(read ? { essential: read.essential, again: read.again } : {}) }, false)
+            // The daemon knows this speech is a permission question: it tells which words follow it, and if it is cut off, and says it again.
+            await deps.daemon.post("say", { text: question, ...metaBody(call.butler ? call.butler.lastAsk?.() : call.consent?.lastAsk()) }, false)
             before = "permission"
             next = deps.now() + waitGap(1)
             continue
@@ -367,15 +375,17 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
    * (the call's window is open and polling) or the essentials were said; the one that was being read is the one it answers. Otherwise it
    * counts as not read: it is asked again, only the essentials.
    */
-  function cutQuestion(call: Running, essential: boolean): void {
-    const visible = !call.headless && deps.now() - call.lastSeen < WINDOW_VISIBLE_MS
-    if (essential || visible) {
+  function cutQuestion(call: Running, cut: { essential: boolean; ask?: string }): void {
+    if (cut.essential || inView(call)) {
       call.butler?.cutAsk?.()
       return
     }
-    call.butler?.unread?.()
-    call.consent?.unread()
+    call.butler?.unread?.(cut.ask)
+    call.consent?.unread(cut.ask)
   }
+
+  /** The call's window is open and asking for the state: the card of the permission is in front of the person. */
+  const inView = (call: Running): boolean => !call.headless && deps.now() - call.lastSeen < WINDOW_VISIBLE_MS
 
   async function hangUp(call: Running): Promise<void> {
     call.stopped = true
@@ -391,7 +401,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         call.stopped = true
         break
       }
-      const reply = await deps.daemon.post<{ snapshot: CallSnapshot | null; delegations: Array<Handed & { id: string }>; askCuts?: Array<{ essential: boolean }> }>("state", {}, false)
+      const reply = await deps.daemon.post<{ snapshot: CallSnapshot | null; delegations: Array<Handed & { id: string }>; askCuts?: Array<{ essential: boolean; ask?: string }> }>("state", {}, false)
       // Hung up while this read was on its way: the ended state stands.
       if (call.stopped) break
       if (!reply) {
@@ -400,7 +410,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         break
       }
       call.snapshot = reply.snapshot
-      for (const cut of reply.askCuts ?? []) cutQuestion(call, cut.essential)
+      for (const cut of reply.askCuts ?? []) cutQuestion(call, cut)
       for (const d of reply.delegations) void delegate(call, d.id, d)
       if (!reply.snapshot || reply.snapshot.phase === "ended") {
         call.stopped = true
