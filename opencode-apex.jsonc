@@ -28,6 +28,14 @@
   // ==========================================================================
 
   // --------------------------------------------------------------------------
+  // How much apex does on its own: "manual" (only shows), "supervised" (waits
+  // for your yes) or "unattended" (does it, undoable). Sets only the functions
+  // whose own key you did not write; it turns nothing on. Global or personal
+  // config only. Leave it out: nothing changes (docs/AUTONOMY.md).
+  // --------------------------------------------------------------------------
+  // "autonomy": "supervised",
+
+  // --------------------------------------------------------------------------
   // Modules: turn each one on or off.
   // SINGLE SWITCH: it lives ONLY here — there is no <module>.enabled.
   // An omitted key means the module's default: all ON except agentRequest, guard,

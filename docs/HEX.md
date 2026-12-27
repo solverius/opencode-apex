@@ -40,7 +40,7 @@ Use a transcription model that OpenCode lists; OpenCode holds its key, apex hold
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `hexTuning.mode` | `"supervised"` | `supervised`: each proposal waits for you. `unsupervised`: applies what passes every check |
+| `hexTuning.mode` | `"supervised"` | `supervised`: each proposal waits for you. `unsupervised`: applies what passes every check. The general [`autonomy`](AUTONOMY.md) never sets it |
 | `hexTuning.transcriber` | empty | model that transcribes the clips again; empty: does nothing |
 | `hexTuning.model` | `"tier:fast"` | model of the hidden `apex-hex` agent (a model, `tier:fast`, or a list) |
 | `hexTuning.minFailures` | `3` | different recordings a term must fail in before it is learned (2 to 50) |

@@ -310,7 +310,8 @@ warning** shown in the approval form. A `preference` needs your literal quote in
 
 **Auto-written: the levels.** `advisor.learn.autoApply` is `"off"`, `"quoted"` (default) or `"wiki"` (the old booleans: `true` is
 `quoted`, `false` is `off`). At every level a redaction engine must exist, `advisor.learn.wiki.apply` must be on, and the scanner
-must raise no warning. A flagged item waits in `/learn-pending`.
+must raise no warning. A flagged item waits in `/learn-pending`. If you did not write the key, the general
+[`autonomy`](AUTONOMY.md) sets it when you wrote that one.
 
 | Level | Written without approval | Vouched by | Source |
 | --- | --- | --- | --- |

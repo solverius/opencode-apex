@@ -12,6 +12,8 @@ OpenCode has experimental flags (`experimental.*` in `opencode.json`). Some do w
 | `suggest` | Apex tells you once when a session goes idle that some flags could be set. It writes only when you run `/apex-flags apply`. |
 | `manage` | Apex writes by itself when no session is working, at most one attempt every 10 minutes. |
 
+The general [`autonomy`](AUTONOMY.md) never changes this mode: it writes your config file, so it needs its own key.
+
 With `modules.ui` on, the key is on the settings page (group **Permissions and safety**).
 
 ## Commands
