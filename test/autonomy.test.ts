@@ -4,7 +4,7 @@
  * repository can neither set nor raise it, and what the settings page and apex_stats report.
  * Run: bun test/autonomy.test.ts
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { apexConfigSchema, isSensitiveConfigPath, loadApexConfig, resetSensitiveConfigWarnings, type ApexConfig } from "../core/config.js"
@@ -196,6 +196,13 @@ console.log("settings page")
   check("confirmed: it is written and in force", after.config.autonomy === "unattended" && after.config.workbench.autonomy === "supervised" && after.config.maintenance.stuck.mode === "unattended")
   check("the project scope refuses it", ((await settings.set({ scope: "project", changes: [{ path: "autonomy", value: "manual" }] })) as any).code === "sensitive-project")
   clean()
+}
+
+console.log("the plugin uses it")
+{
+  const source = readFileSync(new URL("../index.ts", import.meta.url), "utf8")
+  const applied = source.indexOf("withAutonomy(withSafeSettings(loaded.config, loaded.raw), loaded.raw)")
+  check("index.ts applies it before any module reads the config", applied > 0 && applied < source.indexOf("workbenchInstance(validatedConfig)") && !/withSafeSettings\(/.test(source.slice(applied + 60)))
 }
 
 console.log("tour")

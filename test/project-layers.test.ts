@@ -60,7 +60,7 @@ check("explain names the personal file", r.explain?.project.personalFile === per
 
 j(personalFile, { plan: { minSteps: 7 } })
 r = await load()
-check("personal normal key counts", r.config.plan.minSteps === 7 && r.sources.personal === true)
+check("personal normal key counts", r.config.plan.reminderEvery === 7 && r.sources.personal === true)
 
 j(personalFile, { modules: { guard: false }, guard: { mode: "report" } })
 r = await load()
