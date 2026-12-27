@@ -71,6 +71,8 @@ const STUCK_MS = 120_000
 const POP_FRAMES = 4
 /** The tone, the greeting and the delay of a Bluetooth output. */
 const GREETING_MS = 2500
+/** A named greeting waits this long after the tone (the person may speak first, and then it is skipped). */
+export const GREETING_DELAY_MS = 700
 /** The window shows a silent microphone after this long. */
 const MIC_QUIET_MS = 600
 /** Up to 30 s of speech kept while the server gets ready (frames of 40 ms). */
@@ -227,7 +229,7 @@ export interface StateReply {
 }
 
 export interface CallManager {
-  start(request: { lang: string; context?: CallContext }): Promise<StartReply>
+  start(request: { lang: string; context?: CallContext; greeting?: string }): Promise<StartReply>
   stop(): void
   mute(muted: boolean): boolean
   state(): StateReply
@@ -262,6 +264,8 @@ interface Call {
   lastSound: number
   /** Frames still to drop: a microphone that slept (Bluetooth) wakes up with a loud pop, which is not a voice. */
   pop: number
+  /** The exact words to say a moment after the call is answered (the Desktop app names who answers); unset: the short `GREETING`, at once. */
+  greeting?: string
   /** Until then nothing cuts the greeting: the person has not heard yet that somebody answered. */
   greetingUntil: number
   /** The server took the session. */
@@ -880,8 +884,19 @@ export function createCallManager(deps: CallDeps): CallManager {
     while (call.early.length > 0) send(call, audioMessage(call.target.protocol, Buffer.concat(call.early.splice(0, 10)).toString("base64")))
     call.audio?.play(READY_TONE)
     // Whoever is already talking gets an answer, not a greeting over their words.
-    if (!talking) call.greetingUntil = deps.now() + GREETING_MS
-    if (!talking) say(call, sayMessages(call.target.protocol, null, GREETING))
+    if (call.greeting !== undefined) {
+      // 0.5 to 1 s after the tone, and only if the person has not started talking by then.
+      const line = call.greeting
+      const at = deps.now()
+      if (!talking) call.timers.push(setTimeout(() => {
+        if (current !== call || call.state.phase !== "listening" || call.lastTalk > at || call.outbox.length > 0) return
+        call.greetingUntil = deps.now() + GREETING_MS
+        say(call, sayMessages(call.target.protocol, null, line))
+      }, GREETING_DELAY_MS))
+    } else {
+      if (!talking) call.greetingUntil = deps.now() + GREETING_MS
+      if (!talking) say(call, sayMessages(call.target.protocol, null, GREETING))
+    }
     deps.trace?.("listening")
   }
 
@@ -1041,6 +1056,7 @@ export function createCallManager(deps: CallDeps): CallManager {
           lastSound: deps.now(),
           pop: 0,
           greetingUntil: 0,
+          ...(request.greeting !== undefined && request.greeting.trim() !== "" ? { greeting: request.greeting.trim().slice(0, 200) } : {}),
           ready: false,
           early: [],
           playing: false,

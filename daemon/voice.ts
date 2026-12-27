@@ -7,12 +7,12 @@
  */
 
 import { appendFileSync, mkdirSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { daemonHome } from "./shared.js"
 import { homedir } from "node:os"
 import { loadApexConfig } from "../core/config.js"
 import { resolveCallTarget } from "../core/voice/call-config.js"
+import { callConfigOf } from "../core/voice/call-settings.js"
 import { createCallManager, liveSocket, pulseAudio, type CallConfig, type CallContext, type CallManager, type VocabStats } from "./call.js"
 import type { ToolDef } from "../core/voice/call.js"
 import type { RouteReply } from "./routes.js"
@@ -34,25 +34,9 @@ let callSource: { value: CallConfig; until: number } | undefined
 async function serverCallConfig(): Promise<CallConfig> {
   if (callSource && callSource.until > Date.now()) return callSource.value
   const { config } = await loadApexConfig({ projectDir: homedir(), home: homedir(), env: process.env })
-  const call = config.voice.call
-  const prompt = call.prompt === undefined ? undefined : await promptOf(call.prompt)
-  const value: CallConfig = { enabled: config.voice.enabled && call.enabled, model: call.model, butler: call.mode === "butler", resumeAfterNoise: call.resumeAfterNoise, session: call.session, vocabulary: call.vocabulary, silenceMs: call.silenceSeconds * 1000, workMs: call.workMinutes * 60_000, ...(call.voice ? { voice: call.voice } : {}), ...(call.instructions ? { instructions: call.instructions } : {}), ...(prompt !== undefined ? { prompt } : {}), tools: call.tools, transcription: call.transcription, ...(call.turnDetection.type ? { turnDetection: call.turnDetection } : {}), ...(call.source ? { source: call.source } : {}) }
+  const value = await callConfigOf(config.voice)
   callSource = { value, until: Date.now() + CALL_CONFIG_TTL_MS }
   return value
-}
-
-/** `voice.call.prompt`: the text, or the file it names (`file:/path`, `~` allowed). A file that cannot be read leaves apex's own prompt in place. */
-async function promptOf(value: string): Promise<string | undefined> {
-  if (!value.startsWith("file:")) return value.trim() === "" ? undefined : value
-  const spec = value.slice(5).trim()
-  const path = spec === "~" || spec.startsWith("~/") ? homedir() + spec.slice(1) : spec
-  try {
-    const text = (await readFile(path, "utf8")).trim()
-    return text === "" ? undefined : text.slice(0, 16_000)
-  } catch {
-    console.error(`[apex] voice.call.prompt: ${value.slice(5)} cannot be read, the call uses apex's own prompt`)
-    return undefined
-  }
 }
 
 /** One line of counters per call that used the vocabulary, in the daemon's folder: local, no text of the call, no terms (docs/WORKBENCH.md). */
