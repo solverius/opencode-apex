@@ -14,8 +14,8 @@ export type CallPhase = "connecting" | "listening" | "hearing" | "thinking" | "s
 
 /** The sample rate both ways: pcm16 mono. */
 export const CALL_RATE = 24000
-/** The longest line of heard / said the state carries (the drawer shortens further). */
-export const CALL_LINE_MAX = 240
+/** The longest text of heard / said the state carries: a whole answer, the drawer wraps and scrolls it. */
+export const CALL_LINE_MAX = 4_000
 /** The longest answer sent back to the call to be spoken (about 150 words). */
 export const RESULT_SPEECH_MAX = 420
 

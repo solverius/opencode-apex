@@ -49,7 +49,7 @@ import {
   type CallState,
   type ToolDef,
 } from "../core/voice/call.js"
-import { callInstructions, GREETING, longWorkLine, quietLine, startLine, withExtra } from "../core/voice/spoken.js"
+import { callInstructions, GREETING, longWorkLine, quietLine, spokenLanguage, startLine, withExtra } from "../core/voice/spoken.js"
 import type { CallTarget, ResolveResult } from "../core/voice/call-config.js"
 import { holdLine, mouthInstructions } from "../core/voice/butler.js"
 import { keyOf } from "../core/voice/words.js"
@@ -282,7 +282,8 @@ export interface CallManager {
 
 interface Call {
   readonly target: CallTarget
-  readonly lang: string
+  /** The window's language at the start; then the one the person speaks. */
+  lang: string
   readonly butler: boolean
   state: CallState
   socket?: CallSocket
@@ -580,6 +581,7 @@ export function createCallManager(deps: CallDeps): CallManager {
     clearResume(call)
     call.seen.add(id)
     call.pending.add(id)
+    call.lang = spokenLanguage(request, call.lang)
     // The tool's output now; the response that says "on it" once the one that made the call is over.
     const [output, ...rest] = delegationAck(call.target.protocol, id, (call.butler ? holdLine : startLine)(call.lang, call.seen.size - 1))
     send(call, output)
@@ -918,6 +920,7 @@ export function createCallManager(deps: CallDeps): CallManager {
         } else if (!event.final && call.answer) call.answer = { ...call.answer, words: call.answer.words + event.text }
         call.state = reduce(call.state, event, deps.now())
         if (event.final) pushChat(call, "person", event.text)
+        if (event.final) call.lang = spokenLanguage(event.text, call.lang)
         if (event.final && call.resume) onWordsAfterCut(call, event.text)
         if (event.final && protocol === "openai-realtime") noteWords(call, event.text)
         settle(call, protocol === "openai-live")

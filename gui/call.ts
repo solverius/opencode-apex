@@ -525,7 +525,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
         const deaf = live && !s!.muted && s!.micSilent === true
         const dot = deaf ? "status-warning" : failed ? "status-danger" : live ? (s!.phase === "listening" ? "status-success" : "accent") : "text-weak"
         return ui.row({ w: "full", justify: "end" }, [
-          ui.frame({ key: "apex-call-drawer", direction: "col", maxW: 380, shrink: true, radius: 8, fill: "surface-1", border: failed ? "status-danger" : deaf ? "status-warning" : "border-weak", borderWidth: 1, clip: true, role: "group", label: say("callDrawer") }, [
+          ui.frame({ key: "apex-call-drawer", direction: "col", maxW: live && (s!.heard !== "" || s!.said !== "") ? 600 : 380, shrink: true, radius: 8, fill: "surface-1", border: failed ? "status-danger" : deaf ? "status-warning" : "border-weak", borderWidth: 1, clip: true, role: "group", label: say("callDrawer") }, [
             ui.row({ minH: 34, pl: 10, pr: 4, gap: 6, align: "center" }, [
               ui.frame({ w: 8, h: 8, radius: 4, fill: dot }, []),
               deaf ? ui.icon("apex-mic-off", { size: 14, color: "status-warning" }) : null,
@@ -561,9 +561,9 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
             ]),
             notice !== "" && (live || starting) ? ui.frame({ px: 10, pb: 6 }, [ui.text(notice, { size: 11, color: "status-warning", wrap: true })]) : null,
             live && (s!.heard !== "" || s!.said !== "")
-              ? ui.frame({ direction: "col", px: 10, pb: 7, gap: 2 }, [
-                  s!.heard !== "" ? ui.text(`${say("you")}: ${s!.heard}`, { size: 11, color: "text-weak", truncate: true }) : null,
-                  s!.said !== "" ? ui.text(`${say("voice")}: ${s!.said}`, { size: 11, color: "text-base", truncate: true }) : null,
+              ? ui.frame({ key: "apex-call-words", direction: "col", px: 12, pb: 10, gap: 6, maxH: 280, scrollY: true }, [
+                  s!.heard !== "" ? ui.text(`${say("you")}: ${s!.heard}`, { size: 13, lineHeight: 19, color: "text-weak", wrap: true, selectable: true }) : null,
+                  s!.said !== "" ? ui.text(`${say("voice")}: ${s!.said}`, { size: 15, lineHeight: 22, color: "text-base", wrap: true, selectable: true }) : null,
                 ])
               : null,
           ]),

@@ -32,7 +32,7 @@ import { risksOf } from "./voice/risk.js"
 import { actionsOf, type ActionChanges, type ActionName, type Scope } from "./voice/call-scopes.js"
 import { alreadyLine, askedScope, justNo, movedLine, notMovedLine, outsideLine, scopeQuestion, stayLine } from "./voice/scope-speech.js"
 import { isDelicate, partsOf, permissionRisks, readPermission, shorten, type Reading, type Reads } from "./voice/permission-speech.js"
-import { speechOf } from "./voice/spoken.js"
+import { speechOf, spokenLanguage } from "./voice/spoken.js"
 
 /** A yes to a permission counts for the last one read out and for this long after. */
 export const ASK_TTL_MS = 60_000
@@ -233,6 +233,7 @@ interface Known extends Ask {
 export function createButler(deps: ButlerDeps, origin: { sessionID: string; directory: string }, lang: string): Butler {
   const { server } = deps
   let scope: Scope = deps.scope ?? "global"
+  let spanish = /^es\b/i.test(lang)
   const lists: Record<Scope, ReadonlySet<ActionName>> = { session: actionsOf("session", deps.actions), global: actionsOf("global", deps.actions) }
   /** The session work goes to when none is named: the only one there is in scope `session`. */
   let home = { ...origin }
@@ -647,6 +648,9 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         let follow: Awaited<ReturnType<typeof screenChange>>
         if (words !== "") {
           turnNo++
+          // The person may change language in the middle of the call: apex's own lines follow.
+          lang = spokenLanguage(words, lang)
+          spanish = /^es\b/i.test(lang)
           record.push(`person said (machine transcription, may be misheard): ${clipLine(words, 400)}`)
           asked.push(clipLine(words, 300))
           if (asked.length > 6) asked.shift()
@@ -805,7 +809,6 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         return moved !== "" ? ending("") : null
       })
 
-  const spanish = /^es\b/i.test(lang)
   const withoutQuestions = (say: string): string => say.split(/(?<=[.!?…])\s+/).filter((part) => !part.includes("?")).join(" ")
   const said = (raw: string, question = ""): string => {
     const say = `${shortSay(raw)} ${question}`.trim()

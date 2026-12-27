@@ -42,7 +42,7 @@ import { createRemoteBridge, type RemoteBridge, type RemoteServer, type SyncInpu
 import { credentialFor } from "./voice/call-credential.js"
 import { callConfigOf } from "./voice/call-settings.js"
 import { failureSpeech, lastSaid, messagesOf, progressOf, RESULT_SPEECH_MAX, settled, type CallSnapshot } from "./voice/call.js"
-import { doingOf, fromSession, promptOf, speechOf, uncheckedLine, WAIT_FIRST_MS, waitGap, waitLine, type Doing } from "./voice/spoken.js"
+import { doingOf, fromSession, promptOf, speechOf, spokenLanguage, uncheckedLine, WAIT_FIRST_MS, waitGap, waitLine, type Doing } from "./voice/spoken.js"
 import type { SpokenAnswer } from "./voice/consent.js"
 import { isRisky } from "./voice/risk.js"
 import { publicTarget, resolveCallTarget, type ResolveResult } from "./voice/call-config.js"
@@ -162,7 +162,8 @@ export interface Running {
   readonly remote?: RemoteBridge
   readonly sessionID: string
   readonly directory: string
-  readonly lang: string
+  /** The window's language at the start; then the one the person speaks. */
+  lang: string
   /** Started by the shortcut: no window is needed (no hang-up for lack of polls), bounded by HEADLESS_MAX_MS. */
   readonly headless: boolean
   readonly startedAt: number
@@ -241,6 +242,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   async function delegate(call: Running, id: string, d: Handed): Promise<void> {
     if (d.tool?.exec) return runTool(call, id, d)
     // A custom tool call names the tool and its arguments: the butler (or the session) decides what it means. apex runs nothing from it.
+    if (d.request !== "" && d.heard !== false) call.lang = spokenLanguage(d.request, call.lang)
     const named = d.tool ? `the voice model called the tool "${d.tool.name}" with arguments ${JSON.stringify(d.tool.arguments) ?? "{}"}` : ""
     const request = d.request !== "" ? d.request : named
     const reading = d.request !== "" ? [d.reading, named].filter(Boolean).join("; ") : (d.reading ?? "")

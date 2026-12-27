@@ -177,3 +177,19 @@ export function promptOf(request: string, lang = "en", reading = "", hints: read
   const block = chatBlock(chat)
   return `[Voice call] ${request.trim()}\n\n${hint}${vocabulary}${note}${block === "" ? "" : `\n\n${block}`}`
 }
+
+const EN_WORDS = new Set("the is are was were i you he she it we they this that what which who when where why how do does did can could will would should have has please thanks thank yes yeah okay hello hi my your and of to in on for with from let's i'm it's that's don't what's now".split(" "))
+const ES_WORDS = new Set("el la los las un una de del que qué y en es está están se con por para sí lo su mi tu te le ha hay muy más pero como cómo cuando dónde quién ya si o este esta esto eso voy vamos puedes puede tengo tienes quiero dale gracias hola bien ahora aquí todo nada algo".split(" "))
+/**
+ * The language of what the person just said, for apex's own short lines ("One moment."): the window may be in Spanish and the call in
+ * English. Only a clear case changes it, between Spanish and English; anything else keeps the last one.
+ */
+export function spokenLanguage(text: string, last: string): string {
+  if (!/^(en|es)\b/i.test(last)) return last // in a third language these little words prove nothing
+  const words = text.toLowerCase().replace(/’/g, "'").match(/\p{L}+(?:'\p{L}+)?/gu) ?? []
+  const en = words.filter((w) => EN_WORDS.has(w)).length
+  const es = words.filter((w) => ES_WORDS.has(w)).length + (/[ñ¿¡]/.test(text) ? 1 : 0)
+  if (en >= 2 && en > es * 2) return /^en\b/i.test(last) ? last : "en"
+  if (es >= 1 && es > en * 2) return spanish(last) ? last : "es"
+  return last
+}
