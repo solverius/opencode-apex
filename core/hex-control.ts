@@ -17,6 +17,9 @@ export interface ControlDeps {
   readonly now: () => number
   readonly config: () => HexConfig & { readonly extraSamples: string }
   readonly second: PassDeps["second"]
+  readonly piece?: PassDeps["piece"]
+  readonly redact?: PassDeps["redact"]
+  readonly random?: PassDeps["random"]
   readonly ask: PassDeps["ask"]
   readonly known: PassDeps["known"]
   readonly battery: () => boolean
@@ -73,6 +76,9 @@ export function createController(deps: ControlDeps): Controller {
       now: deps.now,
       config: c,
       second: deps.second,
+      ...(deps.piece ? { piece: deps.piece } : {}),
+      ...(deps.redact ? { redact: deps.redact } : {}),
+      ...(deps.random ? { random: deps.random } : {}),
       ask: deps.ask,
       known: deps.known,
       battery: deps.battery,
@@ -113,6 +119,9 @@ export function createController(deps: ControlDeps): Controller {
         ...(vocabulary !== undefined ? { vocabulary } : {}),
         transcriber: c.transcriber,
         mode: c.mode,
+        filter: c.filter,
+        filterModel: c.filterModel,
+        samplePercent: c.samplePercent,
         minFailures: c.minFailures,
       })
       return c.transcriber === "" ? `${text}\nNo transcription model is chosen (hexTuning.transcriber), so nothing runs and no audio leaves this machine.` : text

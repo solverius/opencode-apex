@@ -16,7 +16,7 @@ export interface Clip {
   second?: Second
 }
 
-export function world(options: { vocab?: { term: string; sounds_like?: string[] }[]; mode?: "supervised" | "unsupervised"; minFailures?: number; known?: [string, string][]; ask?: (prompt: string) => Promise<string | undefined>; perHour?: number; perDay?: number; battery?: boolean; onBattery?: boolean } = {}) {
+export function world(options: { filter?: "doubtful" | "all"; filterModel?: boolean; samplePercent?: number; draw?: () => number; check?: (prompt: string) => Promise<string | undefined>; redact?: ((text: string) => string | undefined) | null;  vocab?: { term: string; sounds_like?: string[] }[]; mode?: "supervised" | "unsupervised"; minFailures?: number; known?: [string, string][]; ask?: (prompt: string) => Promise<string | undefined>; perHour?: number; perDay?: number; battery?: boolean; onBattery?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "apex-hex-"))
   const hexDir = join(root, "hexdata")
   mkdirSync(join(hexDir, "history-audio"), { recursive: true })
@@ -27,11 +27,12 @@ export function world(options: { vocab?: { term: string; sounds_like?: string[] 
   const hex = createHex({ dir: hexDir, run: fakeRun(stateFile) })
   const seconds = new Map<string, Second>()
   const asked: string[] = []
+  const checks: string[] = []
   const secondCalls: string[] = []
   let nextId = 1
   let clock = Date.now()
   const entries: Record<string, unknown>[] = []
-  const config = { mode: options.mode ?? "supervised", transcriber: "groq/whisper-large-v3", minFailures: options.minFailures ?? 3, maxAudioMinutesPerHour: options.perHour ?? 20, maxAudioMinutesPerDay: options.perDay ?? 120, onBattery: options.onBattery ?? false, extraSamples: "", model: "tier:fast" }
+  const config = { mode: options.mode ?? "supervised", transcriber: "groq/whisper-large-v3", minFailures: options.minFailures ?? 3, maxAudioMinutesPerHour: options.perHour ?? 20, maxAudioMinutesPerDay: options.perDay ?? 120, onBattery: options.onBattery ?? false, filter: options.filter ?? ("all" as const), filterModel: options.filterModel ?? true, samplePercent: options.samplePercent ?? 5, extraSamples: "", model: "tier:fast" }
   const controller = createController({
     dir,
     hex,
@@ -41,7 +42,14 @@ export function world(options: { vocab?: { term: string; sounds_like?: string[] 
       secondCalls.push(wav)
       return seconds.get(wav) ?? { kind: "text", text: (JSON.parse(readFileSync(wav, "utf8")) as Clip).say }
     },
+    ...(options.redact === null ? {} : { redact: options.redact ?? ((text: string) => text) }),
+    // By default nobody is drawn for the random sample.
+    random: options.draw ?? (() => 0.999),
     ask: async (prompt) => {
+      if (prompt.startsWith("CHECK")) {
+        checks.push(prompt)
+        return options.check?.(prompt)
+      }
       asked.push(prompt)
       return options.ask ? options.ask(prompt) : undefined
     },
@@ -60,6 +68,7 @@ export function world(options: { vocab?: { term: string; sounds_like?: string[] 
     config,
     controller,
     asked,
+    checks,
     secondCalls,
     clock: () => clock,
     advance: (ms: number) => void (clock += ms),

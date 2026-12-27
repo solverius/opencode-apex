@@ -805,12 +805,18 @@ const memorySyncConfigSchema = z.object({
 })
 
 // Hex tuning (2.4.38, docs/HEX.md). Off by default (`modules.hexTuning`). Global config only: it reads the person's dictations and sends
-// short clips to the transcription model named in `transcriber`. With no `transcriber` it does nothing.
+// doubtful phrases to the model of its agent and short clips to the transcription model named in `transcriber`. With no `transcriber` it does nothing.
 const hexTuningConfigSchema = z.object({
   // supervised: each proposal waits for the person. unsupervised: applies what passes every check and undoes it if the figures drop.
   mode: z.enum(["supervised", "unsupervised"]).default("supervised"),
   // providerID/modelID of the model that transcribes the clips again (OpenCode holds its key). Empty: the module does nothing.
   transcriber: z.string().default(""),
+  // doubtful (2.4.42): a filter on this machine reads each dictation and only the doubtful ones are sent. all: every short clip, as before.
+  filter: z.enum(["doubtful", "all"]).default("doubtful"),
+  // The hidden agent (`model`) reads the TEXT of the doubtful phrases, secrets redacted, before any audio is sent. false: no text goes to it.
+  filterModel: z.boolean().default(true),
+  // Share of the dictations that look right that is sent anyway, chosen at random: finds mistakes that make sense. 0: none.
+  samplePercent: z.number().min(0).max(100).default(5),
   // The model of the hidden `apex-hex` agent: `tier:fast`, a providerID/modelID, or a list in order.
   model: z.union([z.string(), z.array(z.string())]).default("tier:fast"),
   // A term is learned only after it failed in this many different recordings.
