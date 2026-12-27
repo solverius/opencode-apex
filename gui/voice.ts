@@ -521,8 +521,9 @@ export function attachVoice(ctx: WindowCtx, bridge?: CallBridge): void {
     at: "composer.toolbar",
     render: (_view, props) => {
       const sid = props.sessionId ?? ""
-      if (sid === "") return null
-      const readable = !!status && status.enabled && ttsOn(status)
+      // The call button also shows where there is no session yet (the start page, a draft): it then calls the butler of the window's server.
+      if (sid === "" && !bridge?.callIcon("", props.directory ?? "")) return null
+      const readable = sid !== "" && !!status && status.enabled && ttsOn(status)
       // A read of another session does not turn this one's icon into its pause.
       const here = current?.sessionID === sid ? current : undefined
       const callButton = bridge?.callIcon(sid, props.directory ?? "") ?? null

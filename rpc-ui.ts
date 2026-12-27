@@ -370,6 +370,12 @@ export const UI_RPC_DEFINITION = {
     "call.mute": { input: ANY, output: ANY },
     /** `{}` → `{ ok }`. */
     "call.stop": { input: ANY, output: ANY },
+    /** `{ sessionID?, directory?, lang, mode?, sameMachine?, pump?, servers? }` → `{ ok, helper: { lang, config, target, credential, context } }` or `{ error, code }`: a call the Desktop app makes (the helper runs on its computer; `target` carries a temporary credential unless the policy allows the key). */
+    "call.remote.start": { input: ANY, output: ANY },
+    /** `{ state?, answers?, servers? }` → `{ commands, relays, active }`: the app reports its helper and takes what the server tells it (core/voice-call-remote.ts). */
+    "call.remote.sync": { input: ANY, output: ANY },
+    /** `{ window, route?, ack?, closed? }` → `{ ok }`: a window of the Desktop app says where it is looking, so the shortcut can ask the app (core/voice-call-route.ts). */
+    "call.route": { input: ANY, output: ANY },
     /** `{ lang? }` → `{ ok, action: "started" | "stopped", sessionID?, title? }` or `{ error, code }`: the keyboard shortcut (`apex-call`); starts for the last active session with no window, or hangs up. */
     "call.toggle": { input: ANY, output: ANY },
   },
@@ -393,6 +399,10 @@ export const UI_RPC_DEFINITION = {
     "proposals.updated": { schema: ANY },
     /** A voice call started (the shortcut, or another window): open windows pick it up (gui/call.ts). Live only. */
     "call.changed": { schema: ANY },
+    /** The keyboard shortcut asks the app that holds the call: `{ nonce, window }`; the window answers with `call.route { ack }` (core/voice-call-route.ts). */
+    "call.shortcut": { schema: ANY },
+    /** A session the call's butler made has ended: `{ sessionID, title, directory, lang }` (core/voice-call-created.ts). */
+    "call.session-done": { schema: ANY },
   },
 }
 

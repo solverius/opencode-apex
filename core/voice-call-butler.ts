@@ -122,9 +122,15 @@ export interface ButlerServer {
   /** Hands the record of the call to the librarian. False: learning is off or it was not taken. */
   learn?(sessionID: string, label: string, text: string): Promise<boolean>
   stop(sessionID: string): Promise<boolean>
+  /** Agent switch, automations and the handoff to another server's butler (core/voice-call-extras.ts). Absent: those actions answer that they are not available. */
+  readonly extra?: ButlerExtras
   /** Sessions running a turn right now. Null: unknown. */
   active(): Promise<ReadonlySet<string> | null>
   remove(sessionID: string): Promise<void>
+}
+
+export interface ButlerExtras {
+  run(action: ButlerAction, context: { readonly origin: string; /** The person's own words of this turn: "" in a plan step nobody spoke. */ readonly words: string }): Promise<{ readonly line: string; readonly hangUp?: boolean }>
 }
 
 export interface ButlerDeps {
@@ -148,6 +154,8 @@ export interface Sent {
   /** The request; "" with `watch`: the session was already working and is only followed. */
   readonly text: string
   readonly watch?: boolean
+  /** The butler made this session (`new_session`): the call tells the person when it ends, even after hanging up (core/voice-call-created.ts). */
+  readonly created?: boolean
 }
 
 export interface TurnResult {
@@ -412,7 +420,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
         if (stop) return stop
         const id = await server.create({ title, directory, ...(action.model ? { model: action.model } : {}) })
         if (!id) return { line: "[failed] the session could not be created", look: true }
-        return { line: `[done] new session ${id} in ${directory}`, sent: working({ sessionID: id, directory, title, text: action.text }) }
+        return { line: `[done] new session ${id} in ${directory}`, sent: { ...working({ sessionID: id, directory, title, text: action.text }), created: true } }
       }
       case "model": {
         if (!(await server.models(action.model)).includes(action.model)) return { line: `[failed] there is no model ${action.model}`, look: true }
@@ -489,6 +497,20 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
       }
       case "hang_up":
         return { line: "[done] hanging up", hangUp: true }
+      case "agent":
+      case "automations":
+      case "automation_create":
+      case "automation_delete":
+      case "handoff": {
+        if (!server.extra) return { line: "[failed] that is not available on this call", look: true }
+        // Creating or deleting a standing order goes through the same review as any risky order: it is held until the person's clear yes.
+        if (action.type === "automation_create" || action.type === "automation_delete") {
+          const stop = await gate(action, action.type, action.type === "automation_delete" ? action.id : action.name, action.type === "automation_delete" ? `delete the automation ${action.id}` : `${action.name}\n${action.prompt}`, words)
+          if (stop) return stop
+        }
+        const out = await server.extra.run(action, { origin: origin.sessionID, words })
+        return { line: out.line, look: true, ...(out.hangUp ? { hangUp: true } : {}) }
+      }
     }
   }
 

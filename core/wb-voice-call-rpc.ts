@@ -27,6 +27,16 @@ import { modeOf, type CallMode } from "./voice/persona.js"
 import { recentChat } from "./voice/chat.js"
 import { activeSessions, createButler, soft, lastActiveSession, liveButlerServer, type AskMeta, type Butler, type Sent, type TurnResult } from "./voice-call-butler.js"
 import { callDaemonPort, type CallDaemonPort } from "./voice-call-client.js"
+import { createCreatedWatch, sessionDoneLine, type CreatedWatch } from "./voice-call-created.js"
+import { daemonHome } from "../daemon/shared.js"
+import { resolveServerEndpoint } from "./server-endpoint.js"
+import { join } from "node:path"
+import { createRouteBook, type RouteBook, type RouteInput } from "./voice-call-route.js"
+import { compose, federate, aliasOf } from "./voice-call-federation.js"
+import { createExtras } from "./voice-call-extras.js"
+import { createRemoteBridge, type RemoteBridge, type RemoteServer, type SyncInput } from "./voice-call-remote.js"
+import { credentialFor } from "./voice/call-credential.js"
+import { callConfigOf } from "./voice/call-settings.js"
 import { failureSpeech, lastSaid, messagesOf, progressOf, RESULT_SPEECH_MAX, settled, type CallSnapshot } from "./voice/call.js"
 import { doingOf, fromSession, promptOf, speechOf, uncheckedLine, WAIT_FIRST_MS, waitGap, waitLine, type Doing } from "./voice/spoken.js"
 import type { SpokenAnswer } from "./voice/consent.js"
@@ -80,7 +90,7 @@ export interface CallRpcDeps {
   /** Where the running call is kept. OpenCode loads the plugin once per folder and the window may ask any of them. */
   readonly shared?: CallStore
   /** The butler (core/voice-call-butler.ts). Absent or null: requests go straight to the session. `onFixes`: words it says were mangled. */
-  readonly butler?: (origin: { sessionID: string; directory: string }, lang: string, hooks: { onFixes: (fixes: readonly { said: string; meant: string }[]) => void }) => Butler | null
+  readonly butler?: (origin: { sessionID: string; directory: string }, lang: string, hooks: { onFixes: (fixes: readonly { said: string; meant: string }[]) => void; remote?: RemoteBridge }) => Butler | null
   /** The voice as an OpenCode agent: its prompt and the tools it may run (core/voice-call-persona.ts). Absent: apex's own prompt, no OpenCode tools. */
   readonly persona?: PersonaPort
   /** The cold vocabulary of a call (core/voice-call-vocab.ts), already redacted. */
@@ -89,6 +99,8 @@ export interface CallRpcDeps {
   readonly consent?: (lang: string) => Consent | null
   /** The redaction engine, for what a voice tool returns. Undefined result: nothing is shown. */
   readonly redact?: (text: string) => string | undefined
+  /** For the temporary credential of a call the app makes (default: the global `fetch`). */
+  readonly fetch?: typeof fetch
   /** A line for the log: a problem with the person's settings. */
   readonly log?: (line: string) => void
   /** A call began or ended (the tool of the session mode is there only during one). */
@@ -99,6 +111,12 @@ export interface CallRpcDeps {
   readonly lastSession?: () => Promise<{ sessionID: string; directory: string; title: string } | null>
   /** The running call changed (started or ended): the open windows look again. */
   readonly changed?: () => void
+  /** Tells the open windows something (`call.shortcut`, `call.session-done`): the GUI emitters of core/workbench-rpc.ts. */
+  readonly announce?: (name: string, data: Record<string, unknown>) => void
+  /** Sessions the butler made: recorded when made, forgotten when the call followed them to the end (core/voice-call-created.ts). */
+  readonly created?: { record(work: Sent, lang: string): void; forget(sessionID: string): void }
+  /** Where the Desktop app's windows said they are looking (the keyboard shortcut asks the app first). Default: one book per process. */
+  readonly route?: RouteBook
 }
 
 /** What the daemon hands over for a request of the voice model (daemon/call.ts `Delegation`). */
@@ -127,6 +145,9 @@ export interface CallStore {
 }
 
 export interface Running {
+  /** Where this call's commands go: the daemon, or (a call the Desktop app makes) the queue the app empties (core/voice-call-remote.ts). */
+  readonly port: CallDaemonPort
+  readonly remote?: RemoteBridge
   readonly sessionID: string
   readonly directory: string
   readonly lang: string
@@ -158,6 +179,7 @@ const fail = (code: string, error: string): Reply => ({ error, code })
 
 export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   const store: CallStore = deps.shared ?? {}
+  const book = deps.route ?? createRouteBook(deps.now)
 
   const enabled = (): boolean => {
     const cfg = deps.config()
@@ -177,7 +199,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         call.tools--
       }
     } else if (call.tools >= VOICE_TOOLS_AT_ONCE) text = "Too many functions are running: try again in a moment."
-    if (!call.stopped) await deps.daemon.post("toolresult", { id, text }, false)
+    if (!call.stopped) await call.port.post("toolresult", { id, text }, false)
   }
 
   /** The recent talk of a request, ready for whoever decides: redacted line by line, cut, and none when the setting is off. */
@@ -225,7 +247,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     }
     if (!turn) {
       const spoken = await follow(call, id, { sessionID: call.sessionID, directory: call.directory, title: "", text: request }, false, reading, d.hints, chat)
-      if (!call.stopped) await deps.daemon.post("result", { id, text: spoken }, false)
+      if (!call.stopped) await call.port.post("result", { id, text: spoken }, false)
       return
     }
     await carryOut(call, id, turn)
@@ -233,7 +255,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
 
   /** Words for the call. Never after it ended: another call may be running by then. */
   async function tell(call: Running, action: "say" | "result" | "bye", id: string, text: string, ask?: AskMeta): Promise<void> {
-    if (!call.stopped && (text !== "" || action !== "say")) await deps.daemon.post(action, action === "bye" ? { text } : { id, text, ...metaBody(ask) }, false)
+    if (!call.stopped && (text !== "" || action !== "say")) await call.port.post(action, action === "bye" ? { text } : { id, text, ...metaBody(ask) }, false)
   }
 
   /** What the butler decided: its work is followed and read out, or handed back to it when it had a plan. */
@@ -242,6 +264,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     for (let step = 1; ; step++) {
       if (turn.hangUp && turn.sent.length === 0) return tell(call, "bye", id, turn.say)
       if (turn.sent.length === 0) return tell(call, "result", id, turn.say, turn.ask)
+      for (const work of turn.sent) if (work.created) deps.created?.record(work, call.lang)
       const plan = step <= MAX_STEPS ? turn.then : undefined
       // Goodbye with work just sent: it goes on in its sessions.
       await tell(call, turn.hangUp ? "bye" : "say", id, turn.say, turn.ask)
@@ -271,6 +294,8 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         const spoken = await follow(call, id, work, kept)
         const line = named ? fromSession(call.lang, work.title, spoken) : spoken
         call.butler?.done(work.sessionID, spoken, !kept && !call.stopped)
+        // Followed to its end and read out: nothing more to announce about it. (Cut short by the hang-up it stays, and is announced.)
+        if (work.created && !call.stopped) deps.created?.forget(work.sessionID)
         left--
         // The request stays open until its last piece of work is back.
         if (!kept) await tell(call, left === 0 ? "result" : "say", id, line)
@@ -316,7 +341,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
           const question = call.butler ? await call.butler.asks(sessionID).catch(() => null) : call.consent ? await call.consent.asks(sessionID).catch(() => null) : null
           if (question && !call.stopped) {
             // The daemon knows this speech is a permission question: it tells which words follow it, and if it is cut off, and says it again.
-            await deps.daemon.post("say", { text: question, ...metaBody(call.butler ? call.butler.lastAsk?.() : call.consent?.lastAsk()) }, false)
+            await call.port.post("say", { text: question, ...metaBody(call.butler ? call.butler.lastAsk?.() : call.consent?.lastAsk()) }, false)
             before = "permission"
             next = deps.now() + waitGap(1)
             continue
@@ -324,7 +349,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
           const asks = (await deps.session.waiting?.(sessionID, directory)) === true
           if (!(asks && before !== "permission") && (deps.now() < next || deps.now() < call.quietUntil)) continue
           const doing: Doing = asks ? "permission" : !found ? "queued" : progress.tool === "" ? "thinking" : doingOf(progress.tool)
-          const reply = await deps.daemon.post<{ ok?: boolean }>("progress", { id, text: waitLine(call.lang, doing, said, before, asks && (call.butler?.canAnswer?.(sessionID) === true || call.consent?.canAnswer(sessionID) === true)) }, false)
+          const reply = await call.port.post<{ ok?: boolean }>("progress", { id, text: waitLine(call.lang, doing, said, before, asks && (call.butler?.canAnswer?.(sessionID) === true || call.consent?.canAnswer(sessionID) === true)) }, false)
           if (reply?.ok !== true) continue
           next = deps.now() + waitGap(said) * call.busy
           if (call.busy > 1) call.quietUntil = deps.now() + WAIT_APART_MS
@@ -341,7 +366,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   }
 
   /** A call is going (a session id may be empty only with a butler, for a call from the shortcut). Starts the daemon's call and the pump. */
-  async function begin(sessionID: string, directory: string, lang: string, headless: boolean, chosen?: unknown): Promise<Reply> {
+  async function begin(sessionID: string, directory: string, lang: string, headless: boolean, chosen?: unknown, remote?: { readonly bridge: RemoteBridge; readonly helper: Record<string, unknown>; readonly originServer?: string }): Promise<Reply> {
     const cfg = deps.config()?.call
     const mode = modeOf(cfg?.mode, chosen)
     // The voice as an agent, and what it hears right: found before the call starts, each with a short limit so a slow one never delays it.
@@ -353,21 +378,25 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       ...(persona ? { persona: { ...(persona.prompt !== "" ? { prompt: persona.prompt } : {}), tools: persona.defs } } : {}),
       ...(terms.length > 0 ? { terms } : {}),
     }
-    const reply = await deps.daemon.post<{ ok?: boolean; error?: string; code?: string }>("start", { lang, context }, true)
-    if (!reply) return fail("daemon", "The apex daemon is not available.")
-    if (reply.ok !== true) return fail(reply.code ?? "failed", reply.error ?? "The call could not start.")
-    const call: Running = { sessionID, directory, lang, headless, mode, ...(persona ? { persona } : {}), tools: 0, startedAt: deps.now(), lastSeen: deps.now(), snapshot: null, stopped: false, seenEnded: false, busy: 0, plans: 0, quietUntil: 0 }
+    // A call the Desktop app makes starts in the app's helper, not in the daemon: the window gets what the helper needs.
+    const port = remote?.bridge.port ?? deps.daemon
+    if (!remote) {
+      const reply = await deps.daemon.post<{ ok?: boolean; error?: string; code?: string }>("start", { lang, context }, true)
+      if (!reply) return fail("daemon", "The apex daemon is not available.")
+      if (reply.ok !== true) return fail(reply.code ?? "failed", reply.error ?? "The call could not start.")
+    }
+    const call: Running = { port, ...(remote ? { remote: remote.bridge } : {}), sessionID, directory, lang, headless, mode, ...(persona ? { persona } : {}), tools: 0, startedAt: deps.now(), lastSeen: deps.now(), snapshot: null, stopped: false, seenEnded: false, busy: 0, plans: 0, quietUntil: 0 }
     // Mode session: the voice talks to the open session and no other agent exists, so no butler and no extra session.
     call.butler =
       mode === "butler"
-        ? deps.butler?.({ sessionID, directory }, lang, { onFixes: (fixes) => void deps.daemon.post("vocab", { fixes }, false) }) ?? undefined
+        ? deps.butler?.({ sessionID: remote?.originServer && sessionID !== "" ? compose(remote.originServer, sessionID) : sessionID, directory }, lang, { onFixes: (fixes) => void port.post("vocab", { fixes }, false), ...(remote ? { remote: remote.bridge } : {}) }) ?? undefined
         : undefined
     if (mode === "session") call.consent = deps.consent?.(lang) ?? undefined
     store.running = call
     deps.callTool?.(true)
     void pump(call)
     deps.changed?.()
-    return { ok: true }
+    return remote ? { ok: true, helper: { ...remote.helper, context } } : { ok: true }
   }
 
   /**
@@ -391,17 +420,17 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     call.stopped = true
     // The window draws what `call.state` says: without this it kept showing the last live phase after hanging up.
     call.snapshot = { ...(call.snapshot ?? { muted: false, elapsedMs: 0, heard: "", said: "", model: "" }), phase: "ended" }
-    await deps.daemon.post("stop", {}, false)
+    await call.port.post("stop", {}, false)
   }
 
   async function pump(call: Running): Promise<void> {
     while (!call.stopped) {
       if (call.headless ? deps.now() - call.startedAt > HEADLESS_MAX_MS : deps.now() - call.lastSeen > WINDOW_GONE_MS) {
-        await deps.daemon.post("stop", {}, false)
+        await call.port.post("stop", {}, false)
         call.stopped = true
         break
       }
-      const reply = await deps.daemon.post<{ snapshot: CallSnapshot | null; delegations: Array<Handed & { id: string }>; askCuts?: Array<{ essential: boolean; ask?: string }> }>("state", {}, false)
+      const reply = await call.port.post<{ snapshot: CallSnapshot | null; delegations: Array<Handed & { id: string }>; askCuts?: Array<{ essential: boolean; ask?: string }> }>("state", {}, false)
       // Hung up while this read was on its way: the ended state stands.
       if (call.stopped) break
       if (!reply) {
@@ -418,7 +447,10 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       }
       await deps.sleep(PUMP_MS)
     }
-    if (call.plans === 0) call.butler?.close()
+    if (call.plans === 0) {
+      call.butler?.close()
+      call.remote?.close()
+    }
     deps.callTool?.(false)
     if (store.running === call && call.snapshot?.phase === "ended") {
       // Keep the ended state readable until the window has seen it, then forget the call.
@@ -434,8 +466,46 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       const cfg = deps.config()!
       const mode = modeOf(cfg.call.mode)
       const resolved = deps.resolve(cfg.call.model)
-      if (!resolved.ok) return { enabled: true, available: false, mode, code: resolved.code, error: resolved.error }
-      return { enabled: true, available: true, mode, ...publicTarget(resolved.target) }
+      // What the window needs to decide how to call: whether the app makes the call, whether it asks first, and whether it greets.
+      const window = { desktop: cfg.call.desktop?.enabled !== false, confirm: cfg.call.confirm === true, greeting: cfg.call.greeting !== false, crossServer: cfg.call.crossServer !== false, apex: APEX_VERSION }
+      if (!resolved.ok) return { enabled: true, available: false, mode, ...window, code: resolved.code, error: resolved.error }
+      return { enabled: true, available: true, mode, ...window, ...publicTarget(resolved.target) }
+    },
+
+    /**
+     * A call the Desktop app makes (2.4.42). Answers what the app's helper needs to open it: the call settings, the voice server's address with a
+     * credential the policy allows, and the context (persona, terms). With `pump: false` only that (the helper decides by itself: a session of a
+     * server that has no apex); else this server's butler or session decider runs the call through `call.remote.sync`.
+     */
+    "call.remote.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string; sameMachine?: boolean; pump?: boolean; servers?: RemoteServer[]; originServer?: string } | undefined) => {
+      if (!enabled()) return fail("off", "Voice calls are off.")
+      const cfg = deps.config()!
+      if (cfg.call.desktop?.enabled === false) return fail("desktop-off", "The app does not make calls here (voice.call.desktop.enabled is off).")
+      const pump = input?.pump !== false
+      if (pump && store.running && !store.running.stopped) return fail("in-call", "A call is already running.")
+      const resolved = deps.resolve(cfg.call.model)
+      if (!resolved.ok) return fail(resolved.code, resolved.error)
+      const credential = await credentialFor(resolved.target, cfg.call.desktop?.credential ?? "temporary", input?.sameMachine === true, deps.fetch)
+      if (!credential.ok) return fail(credential.code, credential.error)
+      const lang = typeof input?.lang === "string" && input.lang !== "" ? input.lang : "en"
+      const helper = { lang, config: await callConfigOf(cfg), target: credential.target, credential: credential.kind }
+      if (!pump) return { ok: true, helper: { ...helper, context: { mode: "session" } } }
+      const sessionID = typeof input?.sessionID === "string" ? input.sessionID : ""
+      const mode = modeOf(cfg.call.mode, input?.mode)
+      if (sessionID === "" && mode !== "butler") return fail("no-session", "Open a session first.")
+      const bridge = createRemoteBridge({ model: resolved.target.name })
+      if (Array.isArray(input?.servers)) bridge.sync({ servers: input.servers })
+      return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode, { bridge, helper, ...(typeof input?.originServer === "string" && input.originServer !== "" ? { originServer: input.originServer } : {}) })
+    },
+
+    /** The app reports what its helper said and takes what the server has to tell the helper (core/voice-call-remote.ts). */
+    "call.remote.sync": async (input: SyncInput | undefined) => {
+      const call = store.running
+      if (!call?.remote) return { commands: [], relays: [], active: false }
+      call.lastSeen = deps.now()
+      const reply = call.remote.sync(input ?? {})
+      if (call.remote.snapshot()?.phase === "ended") call.seenEnded = true
+      return { ...reply }
     },
 
     "call.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string } | undefined) => {
@@ -447,8 +517,16 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       return begin(sessionID, typeof input?.directory === "string" ? input.directory : "", lang, false, input?.mode)
     },
 
+    /** A window of the app says where it is looking (and answers a shortcut it was asked about, or says goodbye). */
+    "call.route": async (input: RouteInput | undefined) => {
+      book.hear(input ?? { window: "" })
+      return { ok: true }
+    },
+
     "call.toggle": async (input: { lang?: string } | undefined) => {
       if (!enabled()) return fail("off", "Voice calls are off.")
+      // The app is open and answers: the call is its own (it knows what is on screen); the press goes to it, hang-up included.
+      if (deps.announce && deps.config()?.call.desktop?.enabled !== false && (await book.ask((nonce, window) => deps.announce!("call.shortcut", { nonce, window })))) return { ok: true, action: "app" }
       const running = store.running
       // A call in any phase (connecting too) is hung up by the next press.
       if (running && !running.stopped) {
@@ -487,7 +565,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     },
 
     "call.mute": async (input: { muted?: boolean } | undefined) => {
-      const reply = await deps.daemon.post<{ ok?: boolean }>("mute", { muted: input?.muted === true }, false)
+      const reply = await (store.running?.port ?? deps.daemon).post<{ ok?: boolean }>("mute", { muted: input?.muted === true }, false)
       return { ok: reply?.ok === true }
     },
 
@@ -536,6 +614,37 @@ export interface LiveCallParts {
   readonly vocab?: CallRpcDeps["vocab"]
   readonly redact?: (text: string) => string | undefined
   readonly callTool?: (active: boolean) => void
+  readonly announce?: CallRpcDeps["announce"]
+}
+
+const ROUTE_KEY = Symbol.for("opencode-apex.voice-call.routes")
+const sharedRoutes = (): RouteBook => ((globalThis as Record<symbol, unknown>)[ROUTE_KEY] ??= createRouteBook()) as RouteBook
+
+const CREATED_KEY = Symbol.for("opencode-apex.voice-call.created")
+/** The one register and watcher of this process (OpenCode loads the plugin once per folder). The announcer is the latest instance's. */
+function sharedCreated(announce: CallRpcDeps["announce"]): CreatedWatch {
+  const cell = (globalThis as Record<symbol, unknown>)
+  const held = (cell[CREATED_KEY] ??= { announce: undefined as CallRpcDeps["announce"], watch: undefined as CreatedWatch | undefined }) as { announce: CallRpcDeps["announce"]; watch?: CreatedWatch }
+  held.announce = announce ?? held.announce
+  if (!held.watch) {
+    const home = (): string => helpersDirectory()
+    held.watch = createCreatedWatch({
+      file: join(daemonHome(), "call-created.json"),
+      now: Date.now,
+      server: () => resolveServerEndpoint({ directory: home() }).baseUrl ?? "",
+      active: (directory) => activeSessions(serverJson(directory || home())),
+      notify: async (entry) => {
+        // A call that is running says it by itself; the windows always hear of it.
+        const call = sharedStore().running
+        if (call && !call.stopped) await call.port.post("say", { text: sessionDoneLine(entry.lang, entry.title) }, false)
+        held.announce?.("call.session-done", { sessionID: entry.id, title: entry.title, directory: entry.directory, lang: entry.lang })
+        return true
+      },
+    })
+    // A register left by a run before a restart is looked at again at once.
+    if (held.watch.entries().length > 0) held.watch.start()
+  }
+  return held.watch
 }
 
 export function callHandlers(config?: () => VoiceConfig | null | undefined, changed?: () => void, parts: LiveCallParts = {}): WbHandlers {
@@ -546,8 +655,25 @@ export function callHandlers(config?: () => VoiceConfig | null | undefined, chan
     config: settings,
     butler: (origin, lang, hooks) => {
       // The mode of the call was settled by `begin`: a window may pick another one than the setting.
+      const own = liveButlerServer(() => settings()?.call.butler.model ?? (settings()?.call.butler.agent ? undefined : "tier:fast"), undefined, undefined, () => settings()?.call.butler.agent, forcedOnScreen)
+      const remote = hooks.remote
+      // A call the Desktop app makes: the butler also reaches the sessions of the app's other servers, and can hand the call to another butler.
+      const base = remote
+        ? federate(own, remote, { make: (json) => liveButlerServer(() => undefined, json, () => ({}), () => undefined, forcedOnScreen), crossServer: () => settings()?.call.crossServer !== false })
+        : own
+      const home = serverJson(helpersDirectory())
+      const extra = createExtras({
+        json: home,
+        sessionJson: (id) => {
+          const at = id.indexOf("~")
+          const found = remote && at > 0 ? remote.servers().find((s) => aliasOf(s.key) === id.slice(0, at)) : undefined
+          return found && remote ? { json: remote.relayJson(found.key)(""), id: id.slice(at + 1), foreign: true } : { json: home, id, foreign: false }
+        },
+        servers: () => remote?.servers() ?? [],
+        ...(remote ? { handoff: (key: string) => remote.requestHandoff(key) } : {}),
+      })
       return createButler(
-        { server: liveButlerServer(() => settings()?.call.butler.model ?? (settings()?.call.butler.agent ? undefined : "tier:fast"), undefined, undefined, () => settings()?.call.butler.agent, forcedOnScreen), now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), onFixes: hooks.onFixes, reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) },
+        { server: { ...base, extra }, now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), onFixes: hooks.onFixes, reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) },
         origin,
         lang,
       )
@@ -561,6 +687,11 @@ export function callHandlers(config?: () => VoiceConfig | null | undefined, chan
     daemon: callDaemonPort({ version: APEX_VERSION }),
     session: liveSessionPort(),
     shared: sharedStore(),
+    route: sharedRoutes(),
+    created: (() => {
+      const watch = sharedCreated(parts.announce)
+      return { record: (work, lang) => watch.record({ id: work.sessionID, title: work.title, directory: work.directory, server: resolveServerEndpoint({ directory: helpersDirectory() }).baseUrl ?? "", lang }), forget: (id) => watch.forget(id) }
+    })(),
     resolve: (ref) => resolveCallTarget(ref),
     now: Date.now,
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),

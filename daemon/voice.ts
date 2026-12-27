@@ -7,13 +7,14 @@
  */
 
 import { appendFileSync, mkdirSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { daemonHome } from "./shared.js"
 import { homedir } from "node:os"
 import { loadApexConfig } from "../core/config.js"
 import { resolveCallTarget } from "../core/voice/call-config.js"
-import { createCallManager, liveSocket, pulseAudio, type CallConfig, type CallContext, type CallManager, type SpeechMeta, type VocabStats } from "./call.js"
+import { callConfigOf } from "../core/voice/call-settings.js"
+import { speechMetaOf } from "../core/voice/speech-meta.js"
+import { createCallManager, liveSocket, pulseAudio, type CallConfig, type CallContext, type CallManager, type VocabStats } from "./call.js"
 import type { ToolDef } from "../core/voice/call.js"
 import type { RouteReply } from "./routes.js"
 
@@ -34,25 +35,9 @@ let callSource: { value: CallConfig; until: number } | undefined
 async function serverCallConfig(): Promise<CallConfig> {
   if (callSource && callSource.until > Date.now()) return callSource.value
   const { config } = await loadApexConfig({ projectDir: homedir(), home: homedir(), env: process.env })
-  const call = config.voice.call
-  const prompt = call.prompt === undefined ? undefined : await promptOf(call.prompt)
-  const value: CallConfig = { enabled: config.voice.enabled && call.enabled, model: call.model, butler: call.mode === "butler", resumeAfterNoise: call.resumeAfterNoise, session: call.session, vocabulary: call.vocabulary, silenceMs: call.silenceSeconds * 1000, workMs: call.workMinutes * 60_000, ...(call.voice ? { voice: call.voice } : {}), ...(call.instructions ? { instructions: call.instructions } : {}), ...(prompt !== undefined ? { prompt } : {}), tools: call.tools, transcription: call.transcription, ...(call.turnDetection.type ? { turnDetection: call.turnDetection } : {}), ...(call.source ? { source: call.source } : {}) }
+  const value = await callConfigOf(config.voice)
   callSource = { value, until: Date.now() + CALL_CONFIG_TTL_MS }
   return value
-}
-
-/** `voice.call.prompt`: the text, or the file it names (`file:/path`, `~` allowed). A file that cannot be read leaves apex's own prompt in place. */
-async function promptOf(value: string): Promise<string | undefined> {
-  if (!value.startsWith("file:")) return value.trim() === "" ? undefined : value
-  const spec = value.slice(5).trim()
-  const path = spec === "~" || spec.startsWith("~/") ? homedir() + spec.slice(1) : spec
-  try {
-    const text = (await readFile(path, "utf8")).trim()
-    return text === "" ? undefined : text.slice(0, 16_000)
-  } catch {
-    console.error(`[apex] voice.call.prompt: ${value.slice(5)} cannot be read, the call uses apex's own prompt`)
-    return undefined
-  }
 }
 
 /** One line of counters per call that used the vocabulary, in the daemon's folder: local, no text of the call, no terms (docs/WORKBENCH.md). */
@@ -89,13 +74,6 @@ function contextOf(value: unknown): CallContext | undefined {
   }
 }
 
-/** What a line to say is (daemon/call.ts), when the plugin says it is a question. */
-const metaOf = (body: Record<string, unknown>): SpeechMeta | undefined => {
-  const field = (name: string, max: number): Record<string, string> => (typeof body[name] === "string" ? { [name]: (body[name] as string).slice(0, max) } : {})
-  const meta: SpeechMeta = { ...field("tag", 40), ...field("ask", 200), ...field("essential", 1200), ...field("again", 1800) }
-  return Object.keys(meta).length > 0 ? meta : undefined
-}
-
 /** `/workbench/voice/call/<action>`. Replies carry fixed text only: never the key, the URL or what was said. */
 async function callRoute(call: CallManager, action: string, body: Record<string, unknown>): Promise<RouteReply> {
   try {
@@ -114,7 +92,7 @@ async function callRoute(call: CallManager, action: string, body: Record<string,
       case "result": {
         const id = typeof body.id === "string" ? body.id : ""
         const text = typeof body.text === "string" ? body.text.slice(0, 4000) : ""
-        return { status: 200, body: { ok: id !== "" && call.result(id, text, metaOf(body)) } }
+        return { status: 200, body: { ok: id !== "" && call.result(id, text, speechMetaOf(body)) } }
       }
       case "toolresult": {
         const id = typeof body.id === "string" ? body.id : ""
@@ -134,7 +112,7 @@ async function callRoute(call: CallManager, action: string, body: Record<string,
       case "say":
       case "bye": {
         const text = typeof body.text === "string" ? body.text.slice(0, 4000) : ""
-        return { status: 200, body: { ok: action === "bye" ? call.bye(text) : text !== "" && call.say(text, metaOf(body)) } }
+        return { status: 200, body: { ok: action === "bye" ? call.bye(text) : text !== "" && call.say(text, speechMetaOf(body)) } }
       }
       default:
         return fail("unsupported", "unknown call action")
