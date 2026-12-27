@@ -1475,15 +1475,16 @@ const pactl: Pactl = (args) => {
 
 /**
  * Echo cancellation for the time of the call: the sound server's own (WebRTC's), between the default microphone and the
- * default output, so the voice coming out of the speakers is not taken for the person. Returns how to remove it, or null
- * when it is not needed (Bluetooth output: it is in the ears) or not available: the call then uses the plain devices.
+ * default output, so the voice coming out is not taken for the person. Bluetooth earbuds too: their microphone hears them (a real
+ * call cut itself four times in its first minute), and the canceller copes with their delay (measured up to 400 ms). Returns how to
+ * remove it, or null when it is not available: the call then uses the plain devices.
  */
 export function echoCancel(run: Pactl = pactl, mic?: string): (() => void) | null {
   // One left behind by a process that was killed.
   for (const line of (run(["list", "short", "modules"]) ?? "").split("\n")) if (line.includes(`source_name=${AEC_MIC}`)) run(["unload-module", line.split("\t")[0]!])
   const sink = run(["get-default-sink"])
   const source = mic ?? run(["get-default-source"])
-  if (!sink || !source || sink.startsWith("bluez_output") || source.endsWith(".monitor")) return null
+  if (!sink || !source || source.endsWith(".monitor")) return null
   const id = run(["load-module", "module-echo-cancel", "aec_method=webrtc", `source_name=${AEC_MIC}`, `sink_name=${AEC_OUT}`, `source_master=${source}`, `sink_master=${sink}`, "rate=48000", "channels=1"])
   if (!id || !/^\d+$/.test(id)) return null
   return () => void run(["unload-module", id])

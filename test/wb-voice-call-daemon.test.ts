@@ -409,7 +409,8 @@ console.log("echo cancellation")
   check("it sits between the default devices", calls.some((c) => c.startsWith("load-module module-echo-cancel") && c.includes("source_master=mic") && c.includes("sink_master=speakers")))
   undo?.()
   check("and is removed at the end", calls.at(-1) === "unload-module 77")
-  check("not with Bluetooth, and a failure is not fatal", echoCancel(fake("bluez_output.x", "77")) === null && echoCancel(fake("speakers", null)) === null)
+  check("with Bluetooth too: earbuds leak into their own microphone", echoCancel(fake("bluez_output.x", "77")) !== null)
+  check("a failure is not fatal", echoCancel(fake("speakers", null)) === null)
   const argv: string[][] = []
   let undone = 0
   const child = () => ({ on() {}, stdout: { on() {} }, stdin: { on() {}, write() {}, destroy() {} }, kill() {} })
