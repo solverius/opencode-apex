@@ -5,7 +5,7 @@ All notable changes to `opencode-apex`. Format based on
 
 ## [Unreleased]
 
-## [2.4.42] — 2026-12-26
+## [2.4.42] — 2026-12-27
 
 ### Voice calls: the butler for one session or for all, the voice as an agent, a vocabulary, a spoken yes that reads many languages
 - **The butler always answers, and you pick what it looks after.** The old *super-orchestrator* of the call (called the *brain* in the code and in the settings keys) is now the **butler** (*mayordomo* in Spanish). `voice.call.mode: "butler"` (the default, as before; *Global* in the window) is all your sessions; `"session"` is only the session on screen when you call: give it work, see how it goes, stop it, change its model or agent, answer its permissions and questions. The window has a selector *Session | Global*, before and during the call.
@@ -26,6 +26,11 @@ All notable changes to `opencode-apex`. Format based on
 - **The voice no longer hears itself with Bluetooth earbuds.** The echo canceller was skipped with a Bluetooth output, on the belief that nothing reaches the microphone; their microphone does hear them, and the call interrupted itself. It is now on there too.
 - **One butler per server.** The app may list the same server twice, by its own address and by its tunnel, and calls the local one "sidecar": the menu showed two butlers and the voice said that name. They are now one entry, with the name of the computer.
 - **The call finds the server on screen however the app names it** (key, address or not at all), and when there is none the message says which one it looked for and which ones the app has.
+- **The voice no longer says "delegate" aloud.** The built-in instructions of the voice taught by examples ("How are the tests going?" → delegate), and a small voice model repeated the word instead of using the function, so the request never arrived. They now describe what to do and say that the name is never spoken.
+- **Apex's own short lines follow the language you speak.** "One moment", the wait lines and the closing ones were in the window's language even when the call was in the other one. Between Spanish and English they now follow your last words; any other language stays as it was.
+- **The drawer of the call shows the whole text**, larger and wrapped, with a scroll when it is long. It used to keep the last 240 characters on one line.
+- **English terms keep their normal spelling** in what the butler and the sessions write to be heard: respelling them by sound is the voice's job, and it dirtied the screen and the memory.
+
 ### Calls made by the Desktop app
 - **The app makes the call, on your computer.** A small helper the window starts (`Process.Spawn`, Node 22+ or Bun, dies with the window) opens the microphone and the speakers and holds the socket to the voice server; the server only gives the address, the settings and a credential, and its butler (or session) decides what the voice asks. It works with **any server of the app**, remote ones included, because the audio no longer lives in the daemon of the server. `voice.call.desktop.enabled: false` brings back the daemon's call. The helper carries the same engine as the daemon (`daemon/call.ts`), bundled into the window half by `scripts/build-call-helper.mjs` (the window reads only `gui/`).
 - **The credential never leaves the server in the clear.** The app gets a temporary key the voice server mints (`client_secrets`), written to the helper's standard input and nowhere else (not an argument, a log or the window). A server that cannot mint one is refused from another machine unless `voice.call.desktop.credential` is `"any"` (global config only); on the server's own machine the key may be given. A voice server on the server's `localhost` is reported as unreachable from another computer.
