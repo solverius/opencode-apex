@@ -465,7 +465,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     /**
      * A call the Desktop app makes (2.4.42). Answers what the app's helper needs to open it: the call settings, the voice server's address with a
      * credential the policy allows, and the context (persona, terms). With `pump: false` only that (the helper decides by itself: a session of a
-     * server that has no apex); else this server's butler or session brain runs the call through `call.remote.sync`.
+     * server that has no apex); else this server's butler or session decider runs the call through `call.remote.sync`.
      */
     "call.remote.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string; sameMachine?: boolean; pump?: boolean; servers?: RemoteServer[]; originServer?: string } | undefined) => {
       if (!enabled()) return fail("off", "Voice calls are off.")

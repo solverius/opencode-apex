@@ -2,7 +2,7 @@
  * The desktop call end to end without a window (gui/call-desktop.ts): the REAL helper bundle (gui/call-helper-source.ts) runs as a separate
  * process with fake `parecord`/`pacat`/`pactl` and a fake voice server on loopback; the server side is the real call handlers
  * (core/wb-voice-call-rpc.ts) with a fake session. Checks the credential path (stdin only, never in the process's arguments), a request of the
- * voice reaching a server's session and its answer being spoken, the helper's own brain through the app for a server with no apex, the relay
+ * voice reaching a server's session and its answer being spoken, the helper's own decider through the app for a server with no apex, the relay
  * policy, a runtime that is missing (the next one is tried), a server that does not answer, and that the copy of the protocol parser in gui/
  * agrees with core/. The real microphone is never opened.
  * Run: bun test/call-desktop.test.ts
@@ -92,7 +92,7 @@ const cmdlines: string[] = []
 const seen = { programs: [] as string[] }
 
 /** A ProcLike over a real child process. `missing`: programs that do not exist on this fake computer. */
-function realSpawn(missing: string[] = []) {
+function realSpawn(missing: string[] = [], oldNode = false) {
   return (spec: SpawnSpec): ProcLike => {
     seen.programs.push(spec.program)
     const outputs: Array<(stream: string, text: string) => void> = []
@@ -101,7 +101,9 @@ function realSpawn(missing: string[] = []) {
       setTimeout(() => exits.forEach((f) => f({ error: `${spec.program}: not found`, timedOut: false, killed: false })), 5)
       return { Write: () => false, Kill() {}, Running: () => false, Output: { Connect: (f) => void outputs.push(f) }, Exited: { Connect: (f) => void exits.push(f) } }
     }
-    const child = spawn(spec.program === "node" ? nodePath : process.execPath, spec.args, { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "ignore"] })
+    // `oldNode`: a Node with no WebSocket, whatever flag it is given.
+    const args = oldNode && spec.program === "node" ? ["--no-experimental-websocket", ...spec.args.filter((a) => !a.startsWith("--"))] : spec.args
+    const child = spawn(spec.program === "node" ? nodePath : process.execPath, args, { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "ignore"] })
     cmdlines.push(readFileSync(`/proc/${child.pid}/cmdline`, "utf8"))
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (text: string) => outputs.forEach((f) => f("stdout", text)))
@@ -182,7 +184,7 @@ const flow = async () => {
   await wait(10)
 }
 
-console.log("brain server: the session of a server with apex")
+console.log("decider server: the session of a server with apex")
 {
   await flow()
   const w = world()
@@ -220,14 +222,14 @@ console.log("brain server: the session of a server with apex")
   check("the snapshot ends as ended", call.snapshot()?.phase === "ended")
 }
 
-console.log("brain helper: a session of a server with no apex, through the app")
+console.log("decider helper: a session of a server with no apex, through the app")
 {
   await flow()
   const w = world()
   const { host, requests, rpcs } = makeHost(w)
   const call = createDesktopCall(host, { changed() {}, handoff() {} })
   const dest = chooseTarget({ route: { kind: "session", server: bare.key, sessionId: "ses_b", directory: "/b" }, current: bare.key, servers: [local, bare], mode: "session", crossServer: true }) as Destination
-  check("the destination is the helper's own brain with the local settings", dest.brain === "helper" && dest.host === "local" && dest.notice === "no-apex-session")
+  check("the destination is the helper's own decider with the local settings", dest.decider === "helper" && dest.host === "local" && dest.notice === "no-apex-session")
   const started = await call.start({ dest, lang: "es", greeting: greetingLine("es", dest), crossServer: true })
   check("it starts", started.ok, started)
   check("no pump on the server: it was asked for the settings only", rpcs.includes("local:call.remote.start") && !rpcs.includes("local:call.remote.sync"))
@@ -268,6 +270,12 @@ console.log("failures")
   check("without node the next runtime (bun) is used", r4.ok && seen.programs.slice(0, 2).join() === "node,bun", { r4, seen: seen.programs })
   fallback.stop()
   await until(() => !fallback.active())
+  const oldNode = createDesktopCall(makeHost(w, { spawn: realSpawn([], true) }).host, { changed() {}, handoff() {} })
+  seen.programs.length = 0
+  const r6 = await oldNode.start({ dest, lang: "en", crossServer: true })
+  check("a Node with no WebSocket says so and the next runtime (bun) takes the call", r6.ok && seen.programs.slice(0, 2).join() === "node,bun" && oldNode.active(), { r6, seen: seen.programs })
+  oldNode.stop()
+  await until(() => !oldNode.active())
   const deadVoice = world({ voiceUrl: "ws://127.0.0.1:1/v1/realtime?model=m" })
   const dead = createDesktopCall(makeHost(deadVoice).host, { changed() {}, handoff() {} })
   const r5 = await dead.start({ dest, lang: "en", crossServer: true })

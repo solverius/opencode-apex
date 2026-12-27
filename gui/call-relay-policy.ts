@@ -47,7 +47,7 @@ export function relayAllowed(method: string, path: string): boolean {
   return false
 }
 
-/** The helper's own brain (mode session, no apex): its one session, nothing else. */
+/** The helper's own decider (mode session, no apex): its one session, nothing else. */
 export function helperAllowed(method: string, path: string, sessionID: string): boolean {
   if (!relayAllowed(method, path)) return false
   const parts = split(path)!

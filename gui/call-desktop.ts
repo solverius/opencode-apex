@@ -1,10 +1,10 @@
 /**
  * A voice call made by the Desktop app (2.4.42; docs/WORKBENCH.md#voice-call): the part that is not drawing. It starts the helper on the person's
  * computer (`Process.Spawn`; it holds the microphone, the speakers and the socket to the voice server, and dies with the window), asks a server for
- * what the helper needs, and relays: what the helper hears goes to the server whose butler (or session brain) decides, what that answers goes back.
+ * what the helper needs, and relays: what the helper hears goes to the server whose butler (or session decider) decides, what that answers goes back.
  *
  *   window ──stdin──▶ helper   start (with the credential: stdin only), result, say, bye, mute, stop…
- *   window ◀─stdout── helper   started, state (snapshot, requests of the voice), request (its own brain's session calls), ended
+ *   window ◀─stdout── helper   started, state (snapshot, requests of the voice), request (its own decider's session calls), ended
  *   window ◀─RPC────▶ server   call.remote.start, then call.remote.sync every 300 ms: state up, commands and relays down
  *
  * No `@opencode/ui` and no host types here: the host is the small `DesktopHost` below, so a test runs all of it with a fake helper or the real
@@ -114,13 +114,15 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
   let crossServer = false
   let sessionID = ""
   let directory = ""
-  let brain: "server" | "helper" = "server"
+  let decider: "server" | "helper" = "server"
   /** Reported by the helper, not yet sent to the server. */
   let pending: { snapshot: HelperSnapshot | null; delegations: Obj[]; askCuts: Obj[] } | undefined
   let answers: Array<{ id: string; status: number; json?: unknown }> = []
   let wake: (() => void) | undefined
   /** Whether the helper connected: the first of started, failed or ended. */
   let outcomeEvent: HelperEvent | undefined
+  /** The helper was just started: a `failed` of code `runtime` is for `launch` to read (it tries the next runtime), not an end. */
+  let launching = false
 
   const log = (line: string): void => host.log?.(line)
   const send = (command: Obj): boolean => (proc?.Running() ? proc.Write(`${JSON.stringify(command)}\n`) : false)
@@ -137,7 +139,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
     } catch {
       // already gone
     }
-    if (brain === "server" && hostKey !== "") void host.rpc(hostKey, "call.stop", {}, 5)
+    if (decider === "server" && hostKey !== "") void host.rpc(hostKey, "call.stop", {}, 5)
     wake?.()
     hooks.changed()
     const server = handoff
@@ -162,6 +164,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
         void answerRequest(event)
         break
       case "failed":
+        if (launching && event.code === "runtime") break
         finish({ code: event.code, error: event.error })
         break
       case "ended":
@@ -172,7 +175,7 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
     }
   }
 
-  /** The helper's own brain asks for a request on its session's server (mode session, no apex there). */
+  /** The helper's own decider asks for a request on its session's server (mode session, no apex there). */
   async function answerRequest(event: Extract<HelperEvent, { ev: "request" }>): Promise<void> {
     const origin = dest?.origin
     if (!origin || !helperAllowed(event.method, event.path, sessionID)) {
@@ -241,11 +244,13 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
   async function launch(line: string): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
     const file = await host.helperFile()
     if (!file) return { ok: false, code: "helper", error: "The call helper could not be written." }
-    for (const program of HELPER_PROGRAMS) {
+    for (const { program, flags } of HELPER_PROGRAMS) {
       const split = lineSplitter()
       let exit: ProcExit | undefined
       let heard = false
-      const child = host.spawn({ program, args: [file], stdin: line, keepStdin: true, encoding: "utf8" })
+      outcomeEvent = undefined
+      launching = true
+      const child = host.spawn({ program, args: [...flags, file], stdin: line, keepStdin: true, encoding: "utf8" })
       proc = child
       child.Output.Connect((stream, text) => {
         if (stream !== "stdout") return
@@ -258,17 +263,32 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
       })
       child.Exited.Connect((e) => {
         exit = e
-        if (proc === child && running && !ended) finish(heard ? undefined : { code: "helper", error: "The call helper stopped." })
+        if (proc === child && running && !ended && !launching) finish(heard ? undefined : { code: "helper", error: "The call helper stopped." })
       })
       // A program that does not exist exits at once with an error: the next runtime is tried.
       const began = host.now()
-      while (!exit && !heard && host.now() - began < HELPER_TRY_MS) await host.sleep(50)
-      if (exit?.error && !heard) {
+      while (!exit && outcomeEvent === undefined && host.now() - began < HELPER_TRY_MS) await host.sleep(50)
+      launching = false
+      // It ended before saying anything (it does not exist, or it crashed at once): the next one.
+      if (exit && outcomeEvent === undefined) {
         proc = undefined
+        continue
+      }
+      // A runtime that cannot hold the socket: the next one.
+      const first = outcomeEvent as HelperEvent | undefined
+      if (first?.ev === "failed" && first.code === "runtime") {
+        try {
+          child.Kill()
+        } catch {
+          // gone
+        }
+        proc = undefined
+        outcomeEvent = undefined
         continue
       }
       return { ok: true }
     }
+    launching = false
     return { ok: false, code: "helper", error: "Neither node nor bun could start the call helper on this computer." }
   }
 
@@ -284,19 +304,19 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
       answers = []
       crossServer = input.crossServer
       hostKey = input.dest.host
-      brain = input.dest.brain
+      decider = input.dest.decider
       sessionID = input.dest.origin?.sessionId ?? ""
       directory = input.dest.origin?.directory ?? ""
       running = true
       hooks.changed()
       const origin = input.dest.origin
-      // Brain `server`: the server of the butler or session runs the call. Brain `helper`: the settings come from this host, no pump.
+      // Decider `server`: the server of the butler or session runs the call. Decider `helper`: the settings come from this host, no pump.
       const started = await host.rpc(hostKey, "call.remote.start", {
         lang: input.lang,
         mode: input.dest.mode,
         sameMachine: host.sameMachine(hostKey),
-        pump: brain === "server",
-        ...(brain === "server" && origin ? { sessionID: origin.sessionId, directory: origin.directory, ...(origin.server !== hostKey ? { originServer: origin.server } : {}) } : {}),
+        pump: decider === "server",
+        ...(decider === "server" && origin ? { sessionID: origin.sessionId, directory: origin.directory, ...(origin.server !== hostKey ? { originServer: origin.server } : {}) } : {}),
         servers: host.servers().filter((s) => s.ready).map((s) => ({ key: s.key, name: s.name })),
       }, 30)
       const out = started?.ok && isObj(started.json) ? (isObj(started.json.output) ? started.json.output : isObj(started.json.data) && isObj(started.json.data.output) ? started.json.data.output : started.json) : undefined
@@ -319,11 +339,11 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
         const secret = await host.secret("call.authorization").catch(() => null)
         if (secret) target = { ...target, authorization: /^\S+\s+\S+/.test(secret) ? secret : `Bearer ${secret}` }
       }
-      const line = `${JSON.stringify({ op: "start", lang: input.lang, config: info.config, target, context: info.context, ...(input.greeting ? { greeting: input.greeting } : {}), brain: brain === "server" ? "remote" : "session", ...(brain === "helper" && origin ? { session: { sessionID: origin.sessionId, directory: origin.directory } } : {}) })}\n`
+      const line = `${JSON.stringify({ op: "start", lang: input.lang, config: info.config, target, context: info.context, ...(input.greeting ? { greeting: input.greeting } : {}), decider: decider === "server" ? "remote" : "session", ...(decider === "helper" && origin ? { session: { sessionID: origin.sessionId, directory: origin.directory } } : {}) })}\n`
       const launched = await launch(line)
       if (!launched.ok) {
         running = false
-        if (brain === "server") void host.rpc(hostKey, "call.stop", {}, 5)
+        if (decider === "server") void host.rpc(hostKey, "call.stop", {}, 5)
         return launched
       }
       // Wait for the helper to say it connected, or why not.
@@ -335,13 +355,13 @@ export function createDesktopCall(host: DesktopHost, hooks: DesktopHooks): Deskt
         finish(failure)
         return { ok: false, ...failure }
       }
-      if (brain === "server") void syncLoop()
+      if (decider === "server") void syncLoop()
       return { ok: true }
     },
     stop() {
       if (!running && !proc) return
       send({ op: "stop" })
-      if (brain === "server") void host.rpc(hostKey, "call.stop", {}, 5)
+      if (decider === "server") void host.rpc(hostKey, "call.stop", {}, 5)
       // The helper says goodbye by itself; if it does not, the process is killed shortly after.
       void host.sleep(2500).then(() => {
         if (running) finish()

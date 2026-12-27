@@ -58,7 +58,7 @@ export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<nu
   const answers = new Map<string, (reply: { status: number; json?: unknown }) => void>()
   let seq = 0
 
-  /** Brain `session`: a request made through the app. */
+  /** Decider `session`: a request made through the app. */
   const relay: Relay = (method, path, body) =>
     new Promise((done) => {
       const id = `r${++seq}`
@@ -81,11 +81,11 @@ export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<nu
       const reply = call.state()
       const t = now()
       if (!same(reply, last) || t - sentAt >= HEARTBEAT_MS) {
-        emit({ ev: "state", snapshot: reply.snapshot, delegations: begun.brain === "remote" ? reply.delegations : [], ...(reply.askCuts && reply.askCuts.length > 0 ? { askCuts: reply.askCuts } : {}) })
+        emit({ ev: "state", snapshot: reply.snapshot, delegations: begun.decider === "remote" ? reply.delegations : [], ...(reply.askCuts && reply.askCuts.length > 0 ? { askCuts: reply.askCuts } : {}) })
         last = reply
         sentAt = t
       }
-      if (begun.brain === "session" && begun.session) {
+      if (begun.decider === "session" && begun.session) {
         for (const d of reply.delegations) {
           if (handled.has(d.id)) continue
           handled.add(d.id)
@@ -147,11 +147,18 @@ export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<nu
       if (start) continue
       start = command
       const target = command.target
+      const socket = deps.socket ?? (typeof WebSocket === "undefined" ? undefined : liveSocket)
+      if (!socket) {
+        // Node before 22 has no WebSocket of its own: the app tries the next runtime.
+        emit({ ev: "failed", code: "runtime", error: "This runtime has no WebSocket: use Node 22 or newer, or Bun." })
+        over = true
+        break
+      }
       manager = createCallManager({
         config: async () => command.config,
         resolve: (ref) => ({ ok: true, target: { ...target, ref } }),
         audio: deps.audio ?? pulseAudio,
-        socket: deps.socket ?? liveSocket,
+        socket,
         now,
         ...(deps.engine ?? {}),
       })

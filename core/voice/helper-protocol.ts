@@ -11,7 +11,7 @@ import type { CallTarget } from "./call-config.js"
 import type { CallSnapshot } from "./call.js"
 
 /** Who decides what the person says: `remote` hands every request to the app (which asks a server's butler or session), `session` is the helper's own. */
-export type Brain = "remote" | "session"
+export type Decider = "remote" | "session"
 
 export interface HelperStart {
   readonly op: "start"
@@ -22,8 +22,8 @@ export interface HelperStart {
   readonly context?: CallContext
   /** The exact words to say after the tone; absent: the short default. */
   readonly greeting?: string
-  readonly brain: Brain
-  /** Brain `session` only: the session the voice talks to (on the server the relay reaches). */
+  readonly decider: Decider
+  /** Decider `session` only: the session the voice talks to (on the server the relay reaches). */
   readonly session?: { readonly sessionID: string; readonly directory: string }
 }
 
@@ -37,14 +37,14 @@ export type HelperCommand =
   | { readonly op: "say"; readonly text: string; readonly tag?: string; readonly essential?: string; readonly again?: string }
   | { readonly op: "bye"; readonly text: string }
   | { readonly op: "vocab"; readonly terms: readonly string[]; readonly fixes: readonly { readonly said: string; readonly meant: string }[] }
-  /** The answer to a `request` event (brain `session`). */
+  /** The answer to a `request` event (decider `session`). */
   | { readonly op: "response"; readonly id: string; readonly status: number; readonly json?: unknown }
 
 export type HelperEvent =
   | { readonly ev: "started" }
   | { readonly ev: "failed"; readonly code: string; readonly error: string }
   | { readonly ev: "state"; readonly snapshot: CallSnapshot | null; readonly delegations: readonly Delegation[]; readonly askCuts?: readonly AskCut[] }
-  /** Brain `session`: the helper needs a request made on the session's server. */
+  /** Decider `session`: the helper needs a request made on the session's server. */
   | { readonly ev: "request"; readonly id: string; readonly method: "GET" | "POST"; readonly path: string; readonly body?: unknown }
   | { readonly ev: "ended" }
 
@@ -76,7 +76,7 @@ export function parseCommand(line: string): HelperCommand | null {
         target: raw.target as unknown as CallTarget,
         ...(isObj(raw.context) ? { context: raw.context as CallContext } : {}),
         ...(typeof raw.greeting === "string" && raw.greeting.trim() !== "" ? { greeting: raw.greeting.slice(0, 200) } : {}),
-        brain: raw.brain === "session" ? "session" : "remote",
+        decider: raw.decider === "session" ? "session" : "remote",
         ...(session ? { session } : {}),
       }
     }

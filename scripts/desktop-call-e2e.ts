@@ -316,7 +316,7 @@ async function main() {
     received.length = 0
     const sesB = await newSession(B, dirB)
     const destB = chooseTarget({ route: { kind: "session", server: "bare", sessionId: sesB, directory: dirB }, current: "bare", servers, mode: "session", crossServer: true }) as Destination
-    check("el destino: el ayudante decide solo, la configuración viene del apex local", destB.ok && destB.brain === "helper" && destB.host === "local" && destB.notice === "no-apex-session", destB)
+    check("el destino: el ayudante decide solo, la configuración viene del apex local", destB.ok && destB.decider === "helper" && destB.host === "local" && destB.notice === "no-apex-session", destB)
     const callB = createDesktopCall(host, { changed() {}, handoff() {} })
     const startedB = await callB.start({ dest: destB, lang: "es", greeting: greetingLine("es", destB), crossServer: true })
     check("la llamada arranca", startedB.ok, startedB)

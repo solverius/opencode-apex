@@ -1,11 +1,11 @@
 /**
- * The helper's own brain when the server of the session has no apex (mode session, 2.4.42): the voice talks straight to the session and
+ * The helper's own decider when the server of the session has no apex (mode session, 2.4.42): the voice talks straight to the session and
  * nothing else decides. A request becomes a user prompt on that session, its answer is read when it settles and spoken in short form, and a
  * line is said now and then while it works. All requests go through `relay` (the Desktop app makes them on the session's server, with the
  * permissions that server gives the person's app).
  *
  * What it never does: answer a permission. A session waiting for one is said to wait (the card is on the screen), and the yes is given there.
- * That is the rule of the server brain too (core/voice-call-consent.ts), which has the spoken yes and is not available here.
+ * That is the rule of the server decider too (core/voice-call-consent.ts), which has the spoken yes and is not available here.
  */
 
 import { failureSpeech, messagesOf, progressOf, RESULT_SPEECH_MAX, settled } from "./call.js"
@@ -15,7 +15,7 @@ export interface Relay {
   (method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; json?: unknown } | null>
 }
 
-export interface SessionBrainDeps {
+export interface SessionDeciderDeps {
   readonly relay: Relay
   readonly sessionID: string
   readonly lang: string
@@ -36,7 +36,7 @@ const path = (sessionID: string): string => `/api/session/${encodeURIComponent(s
 const ok = (reply: { status: number } | null): boolean => !!reply && reply.status < 300
 
 /** One request of the voice, carried to the session and back: the spoken answer. */
-export async function sessionTurn(deps: SessionBrainDeps, id: string, request: { text: string; reading?: string; hints?: readonly string[]; chat?: readonly string[] }): Promise<string> {
+export async function sessionTurn(deps: SessionDeciderDeps, id: string, request: { text: string; reading?: string; hints?: readonly string[]; chat?: readonly string[] }): Promise<string> {
   const text = promptOf(request.text, deps.lang, request.reading ?? "", request.hints ?? [], request.chat ?? [])
   let spoken = failureSpeech(deps.lang)
   if (!ok(await deps.relay("POST", `${path(deps.sessionID)}/prompt`, { text }))) return spoken

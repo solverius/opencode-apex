@@ -1,7 +1,7 @@
 /**
  * The call helper of the Desktop app (daemon/call-helper.ts, core/voice/helper-protocol.ts, core/voice/helper-session.ts) with fake audio and a
  * fake voice server: the first line starts it, the credential stays in it, a delegation goes out as an event and its result comes back as a
- * command, the greeting has its exact words and is skipped when the person speaks first, brain `session` asks the app for its requests, and a
+ * command, the greeting has its exact words and is skipped when the person speaks first, decider `session` asks the app for its requests, and a
  * closed stdin hangs the call up. No network, no sound.
  * Run: bun test/call-helper.test.ts
  */
@@ -71,7 +71,7 @@ function rig(startExtra: Record<string, unknown> = {}) {
   )
   const events = (): HelperEvent[] => out.flatMap((chunk) => chunk.split("\n").filter(Boolean)).map((l) => parseEvent(l)!).filter(Boolean)
   const start = (extra: Record<string, unknown> = {}) =>
-    q.push(JSON.stringify({ op: "start", lang: "es", config: { enabled: true, model: "openai/m", source: "mic" }, target, brain: "remote", ...startExtra, ...extra }))
+    q.push(JSON.stringify({ op: "start", lang: "es", config: { enabled: true, model: "openai/m", source: "mic" }, target, decider: "remote", ...startExtra, ...extra }))
   const server = (event: unknown) => handlers.message(JSON.stringify(event))
   const ready = async () => {
     handlers.open()
@@ -102,7 +102,7 @@ console.log("protocol")
   check("linesOf yields the last line without newline", lines.join("|") === "a|b|c", lines)
 }
 
-console.log("a call, brain remote")
+console.log("a call, decider remote")
 {
   const r = rig()
   r.start({ greeting: "Aló, mayordomo de mi-servidor, dime" })
@@ -158,17 +158,17 @@ console.log("a start that fails")
 {
   const q = queue()
   const out: string[] = []
-  q.push(JSON.stringify({ op: "start", lang: "en", config: { enabled: false, model: "openai/m" }, target, brain: "remote" }))
+  q.push(JSON.stringify({ op: "start", lang: "en", config: { enabled: false, model: "openai/m" }, target, decider: "remote" }))
   q.close()
   const code = await runHelper({ input: q.iterate(), write: (t) => void out.push(t) }, { audio: () => ({ startCapture() {}, play() {}, flush() {}, stop() {} }), socket: () => ({ send() {}, close() {} }) })
   const events = out.join("").split("\n").filter(Boolean).map((l) => parseEvent(l))
   check("a disabled call is reported with its code and the helper ends", code === 0 && events.some((e) => e?.ev === "failed" && e.code === "off"), events)
 }
 
-console.log("brain session: the app makes the requests")
+console.log("decider session: the app makes the requests")
 {
   const r = rig()
-  r.start({ brain: "session", session: { sessionID: "ses_1", directory: "/work" } })
+  r.start({ decider: "session", session: { sessionID: "ses_1", directory: "/work" } })
   await wait(30)
   await r.ready()
   await wait(900)
@@ -181,7 +181,7 @@ console.log("brain session: the app makes the requests")
   await wait(60)
   const asked = () => r.events().filter((e) => e.ev === "request")
   check("a request of the voice becomes a prompt request for the app, not a delegation", asked().length === 1 && asked()[0]!.ev === "request" && asked()[0]!.path === "/api/session/ses_1/prompt" && asked()[0]!.method === "POST", asked())
-  check("no delegation is handed to the app in this brain", r.events().every((e) => e.ev !== "state" || e.delegations.length === 0))
+  check("no delegation is handed to the app in this decider", r.events().every((e) => e.ev !== "state" || e.delegations.length === 0))
   const reply = (id: string, status: number, json?: unknown) => r.q.push(JSON.stringify({ op: "response", id, status, json }))
   reply((asked()[0] as { id: string }).id, 204)
   r.server({ type: "response.done" })

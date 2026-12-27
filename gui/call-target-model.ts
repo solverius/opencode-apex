@@ -52,13 +52,13 @@ export type Notice = "no-apex" | "no-apex-session" | "no-cross"
 export interface Destination {
   readonly ok: true
   readonly mode: "session" | "butler"
-  /** The server whose apex gives the settings, the credential and (butler mode) the brain. */
+  /** The server whose apex gives the settings, the credential and (butler mode) the decider. */
   readonly host: string
   readonly hostName: string
   /** Who answers the voice, for the greeting: the server of the butler or of the session. */
   readonly speakName: string
   /** `server`: the host's apex runs the call; `helper`: the helper decides by itself (a session of a server without apex). */
-  readonly brain: "server" | "helper"
+  readonly decider: "server" | "helper"
   /** The session on screen the call starts from, with its server. */
   readonly origin?: { readonly server: string; readonly serverName: string; readonly sessionId: string; readonly directory: string; readonly title: string }
   readonly notice?: Notice
@@ -105,11 +105,11 @@ export function chooseTarget(input: TargetInput): Target {
 
   if (mode === "session") {
     if (!origin) return { ok: false, reason: "no-session" }
-    if (hasApex(target)) return { ok: true, mode: "session", host: target.key, hostName: speakable(target.name), speakName: speakable(target.name), brain: "server", origin }
+    if (hasApex(target)) return { ok: true, mode: "session", host: target.key, hostName: speakable(target.name), speakName: speakable(target.name), decider: "server", origin }
     // A server with no apex: the helper talks to the session through the app, with the settings of the local apex.
     if (!local || !hasApex(local)) return { ok: false, reason: "no-apex" }
     if (!alive(local)) return { ok: false, reason: "down", server: speakable(local.name) }
-    return { ok: true, mode: "session", host: local.key, hostName: speakable(local.name), speakName: speakable(target.name), brain: "helper", origin, notice: "no-apex-session" }
+    return { ok: true, mode: "session", host: local.key, hostName: speakable(local.name), speakName: speakable(target.name), decider: "helper", origin, notice: "no-apex-session" }
   }
   if (!hasApex(target)) return fallToLocal(target, local, origin, input)
   return butlerAt(target, origin, input)
@@ -119,7 +119,7 @@ function butlerAt(host: ServerView, origin: Destination["origin"], input: Target
   // A session of another server is reached through the app; with that off the butler starts with no session of its own.
   const cross = origin !== undefined && origin.server !== host.key
   const keep = !cross || input.crossServer
-  return { ok: true, mode: "butler", host: host.key, hostName: speakable(host.name), speakName: speakable(host.name), brain: "server", ...(origin && keep ? { origin } : {}), ...(cross && !input.crossServer ? { notice: "no-cross" as const } : {}) }
+  return { ok: true, mode: "butler", host: host.key, hostName: speakable(host.name), speakName: speakable(host.name), decider: "server", ...(origin && keep ? { origin } : {}), ...(cross && !input.crossServer ? { notice: "no-cross" as const } : {}) }
 }
 
 function fallToLocal(missing: ServerView, local: ServerView | undefined, origin: Destination["origin"], input: TargetInput): Target {

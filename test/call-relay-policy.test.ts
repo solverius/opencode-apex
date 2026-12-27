@@ -1,6 +1,6 @@
 /**
  * What the app makes for a call (gui/call-relay-policy.ts): reading and prompting sessions, never answering a permission or a form, never
- * deleting, nothing outside the session API, and the helper's own brain only touches its one session. Run: bun test/call-relay-policy.test.ts
+ * deleting, nothing outside the session API, and the helper's own decider only touches its one session. Run: bun test/call-relay-policy.test.ts
  */
 import { helperAllowed, relayAllowed } from "../gui/call-relay-policy"
 
@@ -34,7 +34,7 @@ for (const [m, p] of [
   ["PUT", "/api/session"],
 ] as const) check(`${m} ${p} is refused`, !relayAllowed(m, p))
 
-console.log("for the helper's own brain")
+console.log("for the helper's own decider")
 check("its session's prompt, messages and permissions list", helperAllowed("POST", "/api/session/ses_1/prompt", "ses_1") && helperAllowed("GET", "/api/session/ses_1/message?limit=40", "ses_1") && helperAllowed("GET", "/api/session/ses_1/permission", "ses_1"))
 check("not another session, not the list, not an interrupt", !helperAllowed("POST", "/api/session/ses_2/prompt", "ses_1") && !helperAllowed("GET", "/api/session", "ses_1") && !helperAllowed("POST", "/api/session/ses_1/interrupt", "ses_1"))
 

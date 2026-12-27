@@ -80,11 +80,11 @@ const server = Bun.serve({
   },
 })
 
-async function run(runtime: string, label: string) {
+async function run(runtime: string, label: string, flags: string[] = []) {
   console.log(`a whole call, helper run by ${label}`)
   received.length = 0
   headers.length = 0
-  const child = spawn(runtime, [helperFile], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "pipe"] })
+  const child = spawn(runtime, [...flags, helperFile], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "pipe"] })
   const split = lineSplitter()
   const events: HelperEvent[] = []
   child.stdout.on("data", (chunk: Buffer) => {
@@ -98,7 +98,7 @@ async function run(runtime: string, label: string) {
   let exited: number | null | undefined
   child.on("exit", (code) => void (exited = code ?? -1))
   const target = { ref: "p/m", name: "Fake", protocol: "openai-realtime", model: "m", url: `ws://127.0.0.1:${server.port}/v1/realtime?model=m`, authorization: "Bearer EPHEMERAL-1" }
-  child.stdin.write(`${JSON.stringify({ op: "start", lang: "en", config: { enabled: true, model: "p/m" }, target, brain: "remote", greeting: "Hello, butler of test, go ahead" })}\n`)
+  child.stdin.write(`${JSON.stringify({ op: "start", lang: "en", config: { enabled: true, model: "p/m" }, target, decider: "remote", greeting: "Hello, butler of test, go ahead" })}\n`)
   check("it starts and says so", await until(() => events.some((e) => e.ev === "started")), { events, stderr })
   check("the voice server got the credential in the header", await until(() => headers.length > 0) && headers[0] === "Bearer EPHEMERAL-1", headers)
   check("the session is configured", await until(() => received.some((m) => m.type === "session.update")))
@@ -134,8 +134,23 @@ async function run(runtime: string, label: string) {
 
 await run(process.execPath, "bun")
 const nodePath = Bun.which("node")
-if (nodePath) await run(nodePath, "node")
+if (nodePath) await run(nodePath, "node", ["--experimental-websocket"])
 else console.log("  (node not found: skipped)")
+
+if (nodePath) {
+  console.log("a runtime with no WebSocket says so, so the app tries the next one")
+  const child = spawn(nodePath, ["--no-experimental-websocket", helperFile], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "pipe"] })
+  let out = ""
+  let err = ""
+  child.stdout.on("data", (c: Buffer) => void (out += c))
+  child.stderr.on("data", (c: Buffer) => void (err += c))
+  child.stdin.write(`${JSON.stringify({ op: "start", lang: "en", config: { enabled: true, model: "p/m" }, target: { ref: "p/m", name: "F", protocol: "openai-realtime", model: "m", url: "ws://127.0.0.1:1/x" }, decider: "remote" })}\n`)
+  child.stdin.end()
+  await until(() => child.exitCode !== null, 8000)
+  if (child.exitCode === 9 || /bad option/i.test(err)) console.log("  (this node does not take --no-experimental-websocket: skipped)")
+  else check("the helper reports failed with code runtime and ends", out.includes('"code":"runtime"') && child.exitCode === 0, { out, err, code: child.exitCode })
+  child.kill("SIGKILL")
+}
 
 server.stop(true)
 rmSync(root, { recursive: true, force: true })

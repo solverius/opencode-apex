@@ -1,6 +1,6 @@
 /**
  * The server's end of a call the Desktop app makes (2.4.42). The audio, the microphone and the socket to the voice server are on the person's
- * computer (daemon/call-helper.ts); this is what stays on the server: the butler or the session brain, which core/wb-voice-call-rpc.ts runs as
+ * computer (daemon/call-helper.ts); this is what stays on the server: the butler or the session decider, which core/wb-voice-call-rpc.ts runs as
  * ever. It talks to the call through a `CallDaemonPort`, and this port is not the daemon but a queue the app empties and fills:
  *
  *   app → server  `call.remote.sync { state, answers, servers }`: what the helper reported (state, requests of the voice), the answers to

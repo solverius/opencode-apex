@@ -1,7 +1,7 @@
 /**
  * A call the Desktop app makes, seen from the server (core/wb-voice-call-rpc.ts `call.remote.*`, core/voice-call-remote.ts,
  * core/voice/call-credential.ts): the app gets a temporary credential and never the key, a call from another machine to a voice server on
- * localhost is refused with a clear code, the brain of the server runs from what the app syncs, its answers come back as commands, a window
+ * localhost is refused with a clear code, the decider of the server runs from what the app syncs, its answers come back as commands, a window
  * that stops syncing hangs the call up, and requests for another server wait for the app. Fake clock, fake session, fake `fetch`.
  * Run: bun test/call-remote.test.ts
  */
@@ -73,7 +73,7 @@ console.log("the bridge")
   check("what the server says to the call becomes helper commands, in order", sync.commands.map((c) => c.op).join() === "result,say,mute", sync.commands)
   check("an empty queue after that", b.sync({}).commands.length === 0)
   const state = (await b.port.post("state", {}, false)) as { snapshot: { phase: string }; delegations: Array<{ id: string }> }
-  check("the helper's state and requests reach the brain once", state.snapshot.phase === "listening" && state.delegations.length === 1 && ((await b.port.post("state", {}, false)) as { delegations: unknown[] }).delegations.length === 0)
+  check("the helper's state and requests reach the decider once", state.snapshot.phase === "listening" && state.delegations.length === 1 && ((await b.port.post("state", {}, false)) as { delegations: unknown[] }).delegations.length === 0)
   check("a command with no meaning for the helper is none", commandOf("start", {}) === null && commandOf("state", {}) === null && commandOf("result", { text: "x" }) === null)
   // relays
   const json = b.relayJson("srv-b")("/work")
@@ -88,7 +88,7 @@ console.log("the bridge")
   check("closing the call answers waiting requests with nothing", (await lost) === null && (await json("GET", "/x")) === null)
 }
 
-console.log("the server's brain, driven by the app")
+console.log("the server's decider, driven by the app")
 {
   let clock = 0
   const prompts: string[] = []
@@ -124,7 +124,7 @@ console.log("the server's brain, driven by the app")
   check("start gives the helper the settings, the address and a temporary credential", started.ok === true && helper.credential === "temporary" && helper.target.authorization === "Bearer ek_TEMP" && helper.config.model === "p/m" && helper.context.mode === "session", started)
   check("the real key is nowhere in the reply", !JSON.stringify(started).includes("REAL-KEY"))
   check("a second start is refused while one runs", (await call("call.remote.start", { sessionID: "ses_2" })).code === "in-call")
-  // the helper reports a request: the brain of the server (mode session, no butler) prompts the session and the answer comes back as a command
+  // the helper reports a request: the decider of the server (mode session, no butler) prompts the session and the answer comes back as a command
   const snap = { phase: "listening", muted: false, elapsedMs: 10, heard: "", said: "", model: "M" }
   await call("call.remote.sync", { state: { snapshot: snap, delegations: [{ id: "d1", request: "lista los archivos", heard: true }] } })
   let commands: HelperCommand[] = []

@@ -82,5 +82,16 @@ export function lineSplitter(max = 1_000_000): { push(chunk: string): string[]; 
   }
 }
 
-/** The helper's runtimes to try, in order: the first that starts wins. */
-export const HELPER_PROGRAMS: readonly string[] = ["node", "bun", "nodejs", "/usr/bin/node", "/usr/local/bin/node", "/usr/bin/bun", "/usr/local/bin/bun"]
+/**
+ * The helper's runtimes to try, in order: the first that starts wins. A Node before 22 has no WebSocket unless told (`--experimental-websocket`,
+ * which Node 22 and later accept too, so it is always given); a runtime that still has none says so (`failed`, code `runtime`) and the next one is tried.
+ */
+export const HELPER_PROGRAMS: ReadonlyArray<{ readonly program: string; readonly flags: readonly string[] }> = [
+  { program: "node", flags: ["--experimental-websocket"] },
+  { program: "bun", flags: [] },
+  { program: "nodejs", flags: ["--experimental-websocket"] },
+  { program: "/usr/bin/node", flags: ["--experimental-websocket"] },
+  { program: "/usr/local/bin/node", flags: ["--experimental-websocket"] },
+  { program: "/usr/bin/bun", flags: [] },
+  { program: "/usr/local/bin/bun", flags: [] },
+]
