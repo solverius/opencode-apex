@@ -38,7 +38,6 @@ import {
   vocabularyMessage,
   truncateMessage,
   noteMessage,
-  readable,
   reduce,
   sayMessages,
   snapshotOf,
@@ -55,7 +54,7 @@ import type { CallTarget, ResolveResult } from "../core/voice/call-config.js"
 import { holdLine, mouthInstructions } from "../core/voice/butler.js"
 import { keyOf } from "../core/hex-diff.js"
 import { recentChat } from "../core/voice/chat.js"
-import { createPlayback, cutNote, cutRecord, type Cut } from "../core/voice/interrupt.js"
+import { createPlayback, cutNote, cutRecord } from "../core/voice/interrupt.js"
 import { HOT_EVERY_MS, HOT_MAX, hintLines, hintsFor, refreshTerms, safeTerm, sameTerms, type Fix } from "../core/voice/vocab.js"
 import { ignoredSessionKeys, personaInstructions, vocabularyNote } from "../core/voice/persona.js"
 
@@ -400,7 +399,6 @@ export function createCallManager(deps: CallDeps): CallManager {
   let current: Call | undefined
   let last: { snapshot: CallSnapshot } | undefined
   let starting = false
-  let model = ""
   let warnedPrompt = false
   let warnedLive = false
   let resumeOn = true
@@ -986,7 +984,6 @@ export function createCallManager(deps: CallDeps): CallManager {
         const resolved = deps.resolve(cfg.model)
         if (!resolved.ok) return { error: resolved.error, code: resolved.code }
         const target = resolved.target
-        model = target.name
         const realtime = target.protocol === "openai-realtime"
         const context = request.context ?? {}
         const butler = context.mode !== undefined ? context.mode === "butler" : cfg.butler === true

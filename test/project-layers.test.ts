@@ -58,9 +58,9 @@ let r = await load()
 check("absent personal file: defaults, no warning", r.config.plan.minSteps === 3 && warnings.length === 0 && r.sources.personal === false)
 check("explain names the personal file", r.explain?.project.personalFile === personalFile && r.explain.project.personalExists === false)
 
-j(personalFile, { plan: { minSteps: 7 } })
+j(personalFile, { plan: { reminderEvery: 7 } })
 r = await load()
-check("personal normal key counts", r.config.plan.minSteps === 7 && r.sources.personal === true)
+check("personal normal key counts", r.config.plan.reminderEvery === 7 && r.sources.personal === true)
 
 j(personalFile, { modules: { guard: false }, guard: { mode: "report" } })
 r = await load()

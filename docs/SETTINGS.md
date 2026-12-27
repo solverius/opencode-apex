@@ -36,6 +36,7 @@ The last call resets the key to its default (the key is removed from the file).
 | Page element | What it does |
 | --- | --- |
 | Overview | Version, the file changes are written to (with a tick box to create it when no apex entry exists yet), the scope, how many settings differ from the default (with a switch that lists only those), warnings, and the modules as a grid of switches. |
+| Autonomy | How much apex does on its own: one level, and below it each function with its value in force and where it comes from ([AUTONOMY.md](AUTONOMY.md)). |
 | Scope | **Global** (all projects), **Project** (this repository's own config; shared with the team), **Personal** (your private file for this project). |
 | Groups | Agents and models, Swarm, Permissions and safety, Permission advisor, Secrets, Memory and learning, Compaction, Plan, Voice and calls, Automations and tools, Live output, Stuck sessions, Interface and workbench, Retired and rarely used. Each shows the common keys first and the rest under **Advanced**. |
 | Rows | A short title, one sentence of help, the technical key, the default when changed, where the value comes from, and marks for restart, read-only and retired. |
@@ -63,7 +64,7 @@ All methods are in the `apex-ui` namespace. Replies are plain objects; failures 
 | Method | Input | Reply |
 | --- | --- | --- |
 | `settings.schema` | `{}` | `{ entries, sections, watcher, files }`. Each entry: `path`, `section`, `type`, `values?`, `min?`, `max?`, `default`, `sensitive`, `secret`, `requiresRestart`, `description`. |
-| `settings.get` | `{ scope? }` | `{ scope, target, deprecated, watcher, version, entries[] }`. An entry adds `value`, `origin`, `file`, `readOnly`, `readOnlyReason`, `ignoredFrom`. `target.refused` makes every row read-only. |
+| `settings.get` | `{ scope? }` | `{ scope, autonomy, target, deprecated, watcher, version, entries[] }`. `autonomy`: `{ level, functions[] }`, each function with its value in force, `source` (`own`, `general`, `default`), `origin` and `on` ([AUTONOMY.md](AUTONOMY.md)). An entry adds `value`, `origin`, `file`, `readOnly`, `readOnlyReason`, `ignoredFrom`; `origin` is `autonomy` when the general level gives the value. `target.refused` makes every row read-only. |
 | `settings.set` | `{ scope, createEntry?, changes: [{ path, key?, value }] }` | `{ status: "accepted" \| "pending", accepted, applies, pending }`. Free keys are validated and written after the reply. `value: null` resets. `key` edits one value of a record secret (a header, an environment variable). |
 | `settings.confirm` | `{ pendingID, nonce }` | `{ status: "accepted", changed, applies }`. The nonce is returned only by `settings.set`, works once and expires after 120 s. Five wrong nonces drop the change. |
 | `settings.cancel` | `{ pendingID }` | `{ status: "cancelled" }` |

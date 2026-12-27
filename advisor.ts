@@ -34,7 +34,7 @@ import { createHostFlag } from "./core/host-flag.js"
 import { makeToolsRunner, ensureRunnerAgent } from "./core/tools-run.js"
 import { setLearnReviewer } from "./core/learn-reviewer.js"
 import { setCallAdvisor } from "./core/voice-call-hooks.js"
-import { createLearnController, defaultLearnState, liveLearnDeps, registerLearn, type LearnController, type LearnSettings } from "./learn.js"
+import { createLearnController, liveLearnDeps, registerLearn, type LearnController, type LearnSettings } from "./learn.js"
 import { idleOrderWarning } from "./core/learn-proposals.js"
 import { claimForInstance } from "./core/event-claim.js"
 import { isForeignEvent } from "./events.js"
@@ -45,8 +45,6 @@ import { defaultWikiDir, isLibrarianSession, LIBRARIAN_AGENT_ID, librarianModelC
 import { ensureArchived, isHelperSession, quietPass } from "./core/quiet-sessions.js"
 import { helpersDirectory } from "./core/helper-dir.js"
 import { RUNNER_AGENT_ID } from "./core/tools-run.js"
-import { join } from "node:path"
-import { tmpdir } from "node:os"
 import { readOrCreateTemplate } from "./core/templates.js"
 import { registerAdvisorTool } from "./core/advisor-tool.js"
 import { DEFAULT_ACTIVITY_CHARS } from "./core/activity.js"
@@ -97,7 +95,6 @@ import {
   librarianSessionModel,
   LIBRARIAN_DEFAULT_SPEC,
   DEFAULT_FAILOVER,
-  providerOf,
   recordAdvisorFailure,
   recordAdvisorSuccess,
   type FailoverConfig,
@@ -144,7 +141,6 @@ import {
   reviewTriggers,
   topicShift,
   type HintPolicy,
-  type Signal,
   HINT_MAX_CHARS,
 } from "./core/advisor-signals.js"
 import { deliverErrorRecall, deliverHint, recallDeliverable, recallEnabled } from "./core/wiki-recall-hook.js"

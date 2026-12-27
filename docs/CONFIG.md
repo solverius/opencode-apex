@@ -152,6 +152,7 @@ Sensitive paths (`SENSITIVE_CONFIG_PATHS` in `core/config.ts`; a path covers its
 
 | Path | Why |
 | --- | --- |
+| `autonomy` | how much apex does on its own ([AUTONOMY.md](AUTONOMY.md)) |
 | `modules.redact`, `redact` | turns redaction off or changes what is hidden from the model |
 | `modules.cred`, `cred` | turns off the credential store or changes its secrets and minimum length |
 | `cred.mobile.allowTyped` | retired: accepted and ignored, with one warning at load (typing a secret on the phone is gone; see [CRED.md](CRED.md#opencode-mobile-app)). The `cred` block stays global-only |
@@ -179,7 +180,7 @@ Sensitive paths (`SENSITIVE_CONFIG_PATHS` in `core/config.ts`; a path covers its
 
 #### Keys that are not sensitive but a hostile repository could abuse
 
-Not marked sensitive (so that repository setups keep working), but flagged in the trust form: `agents.<id>.promptAppend`, `swarm.house`, `swarm.tiers`, `swarm.agents`, `modules.swarm`, `modules.idleCompact` and `idleCompact.*` (spends model calls), `modules.agentRequest`, `modules.ui`, `workbench.enabled`, `voice.enabled`, `tour.model`. With `projectConfig.trust: "ask"` none of them applies before you accept.
+Not marked sensitive (so that repository setups keep working), but flagged in the trust form: `agents.<id>.promptAppend`, `swarm.house`, `swarm.tiers`, `swarm.agents`, `modules.swarm`, `modules.idleCompact` and `idleCompact.*` (spends model calls), `modules.agentRequest`, `modules.ui`, `workbench.enabled`, `voice.enabled`. With `projectConfig.trust: "ask"` none of them applies before you accept.
 
 ### How sources are merged
 
@@ -347,7 +348,7 @@ model spends no turns maintaining it. Design: [docs/design/PLAN.md](design/PLAN.
 - `todoAlias` (off by default): registers a `todowrite` tool (OpenCode's input shape) that keeps the plan, so models that know `todowrite` use it and OpenCode's own sidebar shows the list. Not registered when OpenCode's own is on (`experimental.todo`): one log line says so. Mapping in [PLAN.md](design/PLAN.md#todowrite-alias-2412).
 - `bar` (off by default): apex's Plan bar in the TUI sidebar (goal, steps with state, `verified`, `NEEDS`, ready steps, elapsed time). Needs `"plan": { "bar": true }` and `"modules": { "ui": true }`; it draws nothing while the session has no plan, and refreshes on the `plan.updated` event.
 - `projectDir`: Plan mode's plan files also go in the project. The `plan` agent gets an `edit` allow on `.opencode/plan/*` of the project (after OpenCode's own rules), its Plan-mode text names both the project folder and HOME's as the default, and the plan board follows the `.md` Plan writes in either folder (`core/plan-path.ts`). `false` keeps OpenCode's behaviour.
-- `minSteps` is accepted but read by no code: the agent prompt asks for a plan on "several steps" without a number.
+- `minSteps` is retired: it does nothing (see [Retired and old keys](#retired-and-old-keys)).
 - State: `<XDG_STATE_HOME>/opencode/apex/sessions/<root session id>.json`, keyed by the ROOT session so it survives
   compaction, restarts and `session.move`. Writes are locked across processes.
 
@@ -575,7 +576,7 @@ ignored with a warning.
 | Key | Meaning |
 | --- | --- |
 | `workbench.enabled` | The one switch of the workbench. Off: every `usage.*`, `maint.*`, `voice.*` and `plan.gantt` call answers `disabled`, and the daemon's `/workbench/*` routes answer 404. |
-| `workbench.autonomy` | **Global config only.** `manual`: view only, nothing is applied. `supervised` (default): each change waits for the person. `unattended`: changes apply alone within each kind's ceiling (see [WORKBENCH.md](WORKBENCH.md#proposals)). |
+| `workbench.autonomy` | **Global config only.** Not written: the general [`autonomy`](AUTONOMY.md) sets it, if you wrote that. `manual`: view only, nothing is applied. `supervised` (default): each change waits for the person. `unattended`: changes apply alone within each kind's ceiling (see [WORKBENCH.md](WORKBENCH.md#proposals)). |
 | `workbench.unattendedDailyCap` | **Global config only.** Unattended applies allowed per day. `0` stops them. |
 | `workbench.watchDays` | **Global config only.** Days an applied change stays under watch; a regression inside that window reverts it (automatically when unattended, proposed to the person when supervised). |
 | `usage.dbPath` | **Global config only.** OpenCode database that the daemon opens read-only. `"auto"` uses OpenCode's data directory. The daemon reads this value itself (the global config; the `APEX_USAGE_DB` environment variable of the daemon wins): a path in a request is ignored. |
@@ -846,11 +847,43 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 - `memory.embeddings.remove` deletes `<state>/apex/runtime/` (the runtime and the downloaded models). It keeps the index and the gate file. Set `mode` back to `"off"` too: while the mode is on, the next plugin start installs and downloads the runtime again.
 - The key `advisor.learn.recall.embeddings.dim` is in the schema (384) but the code does not read it: the dimension comes from the model.
 
+## Retired and old keys
+
+A **retired** key does nothing. It is still accepted, so an old config loads as before; apex logs one line that names the ones you still have. You can delete them.
+
+| Retired | Why |
+| --- | --- |
+| `plan.minSteps` | the agent is asked for a plan on multi-step work without a number |
+| `advisor.hints.manyCallsThreshold` | the review no longer fires on many calls (2.2) |
+| `advisor.learn.nudge.hidden` | the reminder always goes to the model only |
+| `advisor.learn.recall.embeddings.dim` | the size comes from the model |
+| `tour.model`, `tour.demos.cred` | the tour runs in your session, and its credentials step is only explained |
+| `cred.mobile.allowTyped`, `cred.llm` | the phone uses the secure page; apex manages the credentials |
+| `extras.credentialUse.*`, except `environment` | apex keeps the credential file itself |
+| `events.enabled`, `events.listener`, `events.subscriptions`, `events.routing` | [AUTOMATIONS.md](AUTOMATIONS.md) replaces them |
+| `voice.stt.*`, `voice.maxSeconds`, the old `voice.tts.*` engines | see [Retired voice keys](#retired-voice-keys) |
+
+An **old** key repeats another one and still works while the new one is not written. The settings page marks it.
+
+| Old | Use |
+| --- | --- |
+| `voice.call.brain.enabled` | `voice.call.mode` (`false` is `"session"`) |
+| `voice.call.brain.model` | `voice.call.butler.model` |
+| `extras.credentialUse.environment` (its `CREDUSE_KDBX_*` variables) | `cred.kdbx.path`, `cred.kdbx.password`, `cred.kdbx.keyFile` |
+
+The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROWSER.md)).
+
 ## All settings
 
 <!-- all-settings:start (generated by scripts/docs-config.ts: do not edit by hand) -->
 
-313 settings. **Global** in the last column means the key counts only from your global config or your personal project file, never from a repository (see [Sensitive keys](#sensitive-keys-global-sources-only)). "unset" means no value: apex decides at run time, as the help says. Module switches show whether the module is on when you write nothing. Four keys have a second default while `swarm.safeDefaults` is on (it is, unless you turn it off): the table shows both.
+314 settings. **Global** in the last column means the key counts only from your global config or your personal project file, never from a repository (see [Sensitive keys](#sensitive-keys-global-sources-only)). "unset" means no value: apex decides at run time, as the help says. Module switches show whether the module is on when you write nothing. Four keys have a second default while `swarm.safeDefaults` is on (it is, unless you turn it off): the table shows both.
+
+### Autonomy (one level for all) (`autonomy`)
+
+| Key | Default | Values | Scope | What it does |
+| --- | --- | --- | --- | --- |
+| `autonomy` | unset | `manual`, `supervised`, `unattended` | Global | How much apex does alone. Manual: only shows. Supervised: waits for your yes. Unattended: acts, undoable. Not set, or a function with its own key: as that says. |
 
 ### Redaction (`redact`)
 
@@ -899,7 +932,7 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 | `extras.credentialUse.urlAccess` | `"loopback"` | `loopback`, `opentunnel`, `both` | Global | Retired: apex no longer starts a credential-use server; it manages credentials itself. This setting does nothing. |
 | `extras.credentialUse.approvalMinutes` | `15` | 0… | Global | Retired and ignored: apex no longer starts a credential-use server. Use the approval minutes of the credential store. |
 | `extras.credentialUse.approvalUses` | `0` | 0… | Global | Retired and ignored: apex no longer starts a credential-use server. Use the approval uses of the credential store. |
-| `extras.credentialUse.environment` | `{}` | record | Global | Retired: apex starts no credential-use server. Only the CREDUSE_KDBX_* variables are still read, to find a credential file. Never shown. |
+| `extras.credentialUse.environment` | `{}` | record | Global | Old: use the KeePassXC file settings. Only its CREDUSE_KDBX_* variables are still read, to find a credential file not set there. Never shown. |
 | `extras.astGrep.enabled` | `false` | boolean | Global | Adds the ast-grep MCP server, which finds and rewrites code by its structure. It is fetched with npx the first time and needs the ast-grep program installed. |
 | `extras.astGrep.package` | `"ast-grep-edit-mcp@0"` | string | Global | npm package that provides the ast-grep server. It is downloaded and run with npx, so only name a package you trust. |
 | `extras.astGrep.root` | empty | string | Global | Folder the ast-grep server searches. Empty: the project. |
@@ -952,7 +985,7 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 | `advisor.learn.nudge.maxTurns` | `60` | 0… | Global | Turns without saving to memory after which the reminder can fire. |
 | `advisor.learn.nudge.maxToolCalls` | `400` | 0… | Global | Tool calls without saving to memory after which the reminder can fire. |
 | `advisor.learn.nudge.cooldownMinutes` | `240` | 0… | Global | Minutes between two reminders. |
-| `advisor.learn.nudge.hidden` | `false` | boolean | Global | Does nothing: reminders always go to the model only. |
+| `advisor.learn.nudge.hidden` | `false` | boolean | Global | Retired: does nothing. Reminders always go to the model only. |
 | `advisor.learn.wiki.dir` | unset | string | Global | Folder of the learned wiki. Empty: apex's own folder. |
 | `advisor.learn.wiki.apply` | `true` | boolean | Global | Lets apex write approved lessons, corrections and preferences into the wiki. Off: they go back to the session to save itself, and nothing is written automatically. |
 | `advisor.learn.autoApply` | `"quoted"` | `off`, `quoted`, `wiki` | Global | Off: all waits for your approval. Quoted: saves what a quote of your own message backs. Wiki: also what agents and tools showed, up to a daily limit. |
@@ -964,7 +997,7 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 | `advisor.learn.recall.holdoutPct` | `0` | 0…100 | Global | Share of sessions (0 to 100) that get no recall, to measure its effect. Only applies while the workbench is on; 0: everyone gets it. |
 | `advisor.learn.recall.embeddings.mode` | `"off"` | `off`, `shadow`, `hybrid` | Global | Off: keywords only; shadow: also rank by meaning but only log it; hybrid: mix both once a quality check passes. Needs the workbench on. |
 | `advisor.learn.recall.embeddings.model` | `"multilingual-e5-small"` | string | Global | Embedding model: multilingual-e5-small or hs-embed-1. Changing it rebuilds the index; the first use asks before downloading. |
-| `advisor.learn.recall.embeddings.dim` | `384` | 0… | Global | Does nothing: the size comes from the model. |
+| `advisor.learn.recall.embeddings.dim` | `384` | 0… | Global | Retired: does nothing. The size comes from the model. |
 | `advisor.learn.memoryPaths` | `["**/MEMORY.md"]` | array | Global | Patterns of files that count as memory: when the agent edits one with its file tools, apex counts it as saved. |
 | `advisor.learn.beforeCompact.enabled` | `true` | boolean | Global | Before an idle compaction, asks the agent to save what matters to memory. Only applies with idle compact on. |
 | `advisor.learn.beforeCompact.timeoutMinutes` | `3` | 0… | Global | Minutes to wait for that save before compacting anyway. |
@@ -1121,7 +1154,7 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 
 | Key | Default | Values | Scope | What it does |
 | --- | --- | --- | --- | --- |
-| `plan.minSteps` | `3` | 1… | Any | Does nothing for now: apex asks for a plan on multi-step tasks without using this number. |
+| `plan.minSteps` | `3` | 1… | Any | Retired: does nothing. apex asks for a plan on multi-step tasks without using this number. |
 | `plan.closeCheck` | `true` | boolean | Any | When the main agent stops with plan steps still open, apex reminds it which ones; the plan closes by itself once every step is done. |
 | `plan.dependencies` | `"warn"` | `warn`, `block`, `off` | Any | When the agent delegates a step whose earlier steps are unfinished: warn tells it and delegates anyway, block refuses, off does nothing. |
 | `plan.recite` | `"after-compaction"` | `always`, `after-compaction`, `off` | Any | Adds the open plan to the end of each request of the main agent: always every time, after-compaction only after the conversation is compacted, off never. |
@@ -1138,9 +1171,9 @@ Both keys are **global config only** (sensitive): a mode change starts a local m
 | Key | Default | Values | Scope | What it does |
 | --- | --- | --- | --- | --- |
 | `tour.notice` | `true` | boolean | Any | After an install or update, writes one line to apex's log, once per version. It shows nothing in the chat; /apex-tour still works. |
-| `tour.model` | `"tier:fast"` | string | Any | Does nothing: the tour runs in the current session, with that session's model. |
+| `tour.model` | `"tier:fast"` | string | Any | Retired: does nothing. The tour runs in the current session, with that session's model. |
 | `tour.demos.webhook` | `"ask"` | `ask`, `off` | Global | Ask: the tour may offer a demo that publishes a temporary public web address, and only does it if you say yes. Off: that demo is blocked. |
-| `tour.demos.cred` | `"ask"` | `ask`, `off` | Global | Does nothing: the credentials step of the tour is only explained, there is no demo. |
+| `tour.demos.cred` | `"ask"` | `ask`, `off` | Global | Retired: does nothing. The credentials step of the tour is only explained, there is no demo. |
 
 ### Forms and interface (`ui`)
 

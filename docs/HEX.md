@@ -40,7 +40,7 @@ Use a transcription model that OpenCode lists; OpenCode holds its key, apex hold
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `hexTuning.mode` | `"supervised"` | `supervised`: each proposal waits for you. `unsupervised`: applies what passes every check |
+| `hexTuning.mode` | `"supervised"` | `supervised`: each proposal waits for you. `unsupervised`: applies what passes every check. The general [`autonomy`](AUTONOMY.md) never sets it |
 | `hexTuning.transcriber` | empty | model that transcribes the clips again; empty: does nothing |
 | `hexTuning.filter` | `"doubtful"` | `doubtful`: only dictations that look wrong are sent (see [What is sent](#what-is-sent)). `all`: every short dictation is sent, as before 2.4.42 |
 | `hexTuning.filterModel` | `true` | the agent reads the **text** of doubtful phrases before any audio goes. `false`: it gets no phrase |

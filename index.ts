@@ -39,6 +39,7 @@ import { register as registerRedact, createDefaultRedactConfig, type RedactConfi
 import { register as registerCred, createDefaultCredConfig, type CredConfig } from "./cred.js"
 import { register as registerExtras, registerCredentialUseGuard, AST_GREP_SERVER, CREDENTIAL_USE_SERVER } from "./extras.js"
 import { withSafeSettings } from "./core/safe-defaults.js"
+import { withAutonomy } from "./core/autonomy.js"
 import { parsePersonRules, readPersonConfigDocs, NO_PERSON_RULES } from "./core/person-rules.js"
 import { register as registerAgentRequest } from "./agent-request.js"
 import { register as registerSwarm, ROLES as SWARM_ROLES } from "./swarm.js"
@@ -78,7 +79,7 @@ import { defaultGrantsConfig } from "./core/config.js"
 import { register as registerEndpoints, MCP_SERVER as APEX_MCP_SERVER } from "./endpoints.js"
 import { register as registerTour } from "./tour.js"
 import { register as registerHostFlags, hostFlagModules } from "./host-flags.js"
-import { effectiveModules, featureStates, moduleStates } from "./core/module-state.js"
+import { autonomyState, effectiveModules, featureStates, moduleStates } from "./core/module-state.js"
 import { register as registerMemory, memoryOrdersFor } from "./memory.js"
 import { register as registerMemoryImport } from "./memory-import.js"
 import { createSourceIndex } from "./core/memory-sources.js"
@@ -209,8 +210,10 @@ export default Plugin.define({
         ),
       )
       // `swarm.safeDefaults` fills in the settings the person did not set (core/safe-defaults.ts); without it, the config as loaded.
+      // `autonomy` then fills in how much each function does on its own, where its own key is not written (core/autonomy.ts).
+      const autonomy = withAutonomy(withSafeSettings(loaded.config, loaded.raw), loaded.raw)
+      const safeConfig = autonomy.config
       // Where the memory is (core/memory-home.ts): the pointer of the last move, else what the person wrote, else the serial value.
-      const safeConfig = withSafeSettings(loaded.config, loaded.raw)
       const apexMemory = { wikiDir: safeConfig.advisor?.learn?.wiki?.dir ?? defaultWikiDir(), skillsDir: join(learnDirectory(), "skills") }
       const resolvedStore = resolveMemoryStore({ explicit: explicitStore(loaded.raw), pointer: readPointer(), apex: apexMemory })
       const stored = applyMemoryStore({ ...safeConfig, memory: { ...safeConfig.memory, store: resolvedStore.store } })
@@ -329,7 +332,7 @@ export default Plugin.define({
 
       // Servidores MCP en la config de OpenCode (ast-grep, cualquier otro declarado en extras.mcp).
       if (validatedConfig.modules?.extras ?? true) {
-        yield* isolate("extras", registerExtras(ctx, { extras: validatedConfig.extras, cred: moduleConfigs.cred }))
+        yield* isolate("extras", registerExtras(ctx, { extras: validatedConfig.extras }))
       } else {
         // Con extras apagado, apex sigue sin escribir si OpenCode trae un credential-use (M6).
         yield* registerCredentialUseGuard(ctx)
@@ -487,7 +490,7 @@ export default Plugin.define({
         live: () => {
           const states = moduleStates(validatedConfig, failedFeatures())
           const modules = effectiveModules(states)
-          return { modules: states, features: featureStates(validatedConfig, modules), failed: [...failedFeatures()] }
+          return { modules: states, features: featureStates(validatedConfig, modules), failed: [...failedFeatures()], autonomy: autonomyState(validatedConfig, autonomy.functions) }
         },
       }))
 

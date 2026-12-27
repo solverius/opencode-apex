@@ -146,11 +146,11 @@ console.log("legacy plugin entry shapes")
 
 console.log("non-sensitive keys: global < inline < project")
 {
-  write(globalFile, { plan: { minSteps: 4 } })
-  write(projectFile, { plan: { minSteps: 7 }, idleCompact: { afterMinutes: 9 } })
+  write(globalFile, { plan: { reminderEvery: 4 } })
+  write(projectFile, { plan: { reminderEvery: 7 }, idleCompact: { afterMinutes: 9 } })
   fresh()
-  const c = await load({ options: { plan: { minSteps: 5 }, idleCompact: { afterMinutes: 30 }, ui: { forms: false } } })
-  check("project beats inline and global (plan.minSteps=7)", c.config.plan.minSteps === 7)
+  const c = await load({ options: { plan: { reminderEvery: 5 }, idleCompact: { afterMinutes: 30 }, ui: { forms: false } } })
+  check("project beats inline and global (plan.reminderEvery=7)", c.config.plan.reminderEvery === 7)
   check("project beats inline (idleCompact.afterMinutes=9)", c.config.idleCompact.afterMinutes === 9)
   check("inline non-sensitive key still works (ui.forms=false)", c.config.ui.forms === false)
   check("non-sensitive keys: no warnings", warnings.length === 0)
@@ -237,7 +237,7 @@ console.log("${VAR}: unset in the project file")
   const gdir = join(root, "gdir5")
   mkdirSync(gdir, { recursive: true })
   write(join(gdir, "opencode-apex.jsonc"), { guard: { mode: "enforce" } })
-  write(projectFile, { tour: { model: "${APEX_TRUST_UNSET_1}" } })
+  write(projectFile, { swarm: { house: "${APEX_TRUST_UNSET_1}" } })
   fresh()
   let c: any = null
   let threw = false
@@ -248,7 +248,7 @@ console.log("${VAR}: unset in the project file")
   }
   check("does not throw", threw === false)
   check("guard stays enforce from the global file", c?.config.guard.mode === "enforce")
-  check("the project file is not expanded: the ${VAR} stays as written, no failure", c?.config.tour.model === "${APEX_TRUST_UNSET_1}" && warnings.length === 0)
+  check("the project file is not expanded: the ${VAR} stays as written, no failure", c?.config.swarm.house === "${APEX_TRUST_UNSET_1}" && warnings.length === 0)
   rmSync(projectFile, { force: true })
 }
 

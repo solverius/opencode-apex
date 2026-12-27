@@ -2,7 +2,6 @@
  * Plan as text (pure): the list for the model, the recitation block, the advisor's view and the Markdown export.
  * Split out of plan.ts in 2.4.12 with no change in behaviour.
  */
-import type { Scope } from "effect"
 import { PlanState, PlanStep, StepStatus, isFinished, orderedSteps, readySteps, stepWaitingOn } from "./plan-tree.js"
 import { readPlan, shortGoal } from "./plan-store.js"
 

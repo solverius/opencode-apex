@@ -68,16 +68,6 @@ export interface IngestOutput {
   error?: string
 }
 
-/** Internal event emitted on bus */
-interface InternalEvent {
-  eventID: string
-  source: string
-  type: string | undefined
-  payload: Record<string, unknown>
-  location: string
-  timestamp: number
-}
-
 /** Estado del módulo en UN directorio. */
 export interface EventsState {
   /** URL pública del servidor fijada en runtime por el agente (túnel). Gana a la config. */

@@ -33,6 +33,7 @@ Defaults checked against the schema of 2.4.29 (`apexConfigSchema` and the module
 | `projectConfig.trust: "ask"` | repositories you do not control may bring apex settings | one form per repository |
 | `shell.liveOutput.autoOpen`, `shell.unbuffer` | the live output panel opens by itself; Python and git flush their output | `unbuffer` adds two environment variables to every shell command |
 | `voice.enabled`, `voice.tts.model`, `voice.call.enabled` | read-aloud (an OpenCode provider; apex has no engine) and a live voice call (apex does not dictate: Hex does) | audio or text goes to the provider named: a global-only choice |
+| `autonomy: "manual"`, `"supervised"` or `"unattended"` | one level for how much apex does on its own, for functions without their own key | global or personal config only; `unattended` acts without the person |
 | `workbench.enabled`, `maintenance.stuck.mode` | experimental dashboards and the stuck-session watcher (`shadow` only logs) | experimental; `unattended` acts without the person |
 
 ## On by default, tunable

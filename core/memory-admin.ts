@@ -32,7 +32,6 @@ import { join } from "node:path"
 import { rewritePage, withWikiLock, writeAtomic } from "./wiki.js"
 import { readPointer } from "./memory-home.js"
 import {
-  buildRecallIndex,
   loadRecallIndex,
   parseEntityEntries,
   parseLogEntries,
@@ -141,11 +140,6 @@ export function readPages(wikiDir: string): RecallFile[] {
     }
   }
   return out
-}
-
-/** All entries of the wiki, superseded ones included. */
-export function allEntries(wikiDir: string): WikiEntry[] {
-  return buildRecallIndex(readPages(wikiDir)).entries.slice()
 }
 
 interface Found {

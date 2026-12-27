@@ -99,7 +99,6 @@ const HOUR_MS = 60 * 60 * 1000
 /** Un acierto solo reescribe el store si el último uso tiene más de esto. */
 const TOUCH_WRITE_MS = HOUR_MS
 const LOCK_WAIT_MS = 5000
-const LOCK_STALE_MS = 10000
 
 /**
  * Alcance de las acciones de fichero. "file": el fichero exacto (por defecto, decisión del mantenedor).

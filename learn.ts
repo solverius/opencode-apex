@@ -131,7 +131,6 @@ import {
   registerLibrarianRewriteTool,
   registerLibrarianTool,
   renderConsolidationRequest,
-  renderLibrarianRequest,
   stageDecision,
   type LearnToolInput,
   type RewriteInput,
@@ -158,7 +157,6 @@ import { join } from "node:path"
 /** Clave del cursor de aprendizaje en la ficha de la raíz (separada del cursor del advisor). */
 export const LEARN_CURSOR_KEY = "learn"
 const LEARN_TIMERS_KEY = Symbol.for("apex.learn.timers.v1")
-const LEARN_REQUESTS_KEY = Symbol.for("apex.learn.requests.v1")
 const CONSOLIDATE_KEY = Symbol.for("apex.learn.consolidate.v1")
 const REQUEST_TTL_MS = 60 * 60_000
 /** Cada cuánto mira el temporizador si toca un pase de consolidación (barato: no gasta modelo). */

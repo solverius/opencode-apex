@@ -40,7 +40,7 @@ Turn the workbench on, let the stuck-agent watcher report and prepare fixes for 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `workbench.enabled` | `false` | The whole workbench. |
-| `workbench.autonomy` | `supervised` | `manual` (viewer only), `supervised` (you approve each proposal), `unattended` (a proposal applies alone within its ceiling). |
+| `workbench.autonomy` | `supervised` | Not written: the general [`autonomy`](AUTONOMY.md) sets it, if you wrote that. `manual` (viewer only), `supervised` (you approve each proposal), `unattended` (a proposal applies alone within its ceiling). |
 | `workbench.unattendedDailyCap` | `3` | Proposals applied alone per day. |
 | `workbench.watchDays` | `7` | Days an applied proposal stays under watch. |
 | `usage.dbPath` | `auto` | OpenCode database the usage store opens (read-only). |
@@ -54,7 +54,7 @@ All keys: [CONFIG.md](CONFIG.md#all-settings). Workbench section: [CONFIG.md](CO
 
 - The Models and Failures views are evidence, not a ranking: a few steps give a wide interval.
 - Proposals: apex produces only route proposals (from swarm metrics) and Hex vocabulary proposals today. Memory, prompt, user-file and maintenance proposals can exist, but nothing creates them yet except by hand.
-- Nothing is applied alone unless `workbench.autonomy` is `unattended`.
+- Nothing is applied alone unless `workbench.autonomy` is `unattended` (its own key, or the general [`autonomy`](AUTONOMY.md)).
 - Read-aloud and the voice call send text or audio to the provider you choose. Read-aloud asks first, once per session and model.
 - Recall embeddings download a model and ask first.
 - Recall embeddings are local only. There is no remote embedding option.
@@ -86,7 +86,7 @@ The watcher looks at busy sessions with no step or tool event, pending permissio
 5. fork or compact a malformed history: always the person's decision;
 6. report to the person.
 
-`maintenance.stuck.mode`:
+`maintenance.stuck.mode` (not written: the general [`autonomy`](AUTONOMY.md) sets it, if you wrote that):
 
 - `shadow` (default): records what it would do, does nothing else.
 - `unattended`: runs rungs 1 to 3 alone, reports rung 6. `maintenance.stuck.gate` is `earned` by default: it acts only after `unattendedMinDetections` (50) reviewed detections with at most `unattendedMaxFalsePositives` (1) wrong. A false positive is a detection you marked wrong in the Stuck tab. With `gate: "open"` it acts from the first day and closes itself after 2 false positives in 24 hours, then waits for you like `supervised`.
