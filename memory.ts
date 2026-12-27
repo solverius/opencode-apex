@@ -19,6 +19,7 @@ import { commitRecord, notePlace, readRecord } from "./core/registry.js"
 import { defaultWikiDir, wikiBootstrap } from "./core/learn-librarian.js"
 import { ENTITY_SECTIONS, PAGE_LINE_CAP, appendLog, searchWiki, upsertEntity, type EntitySection } from "./core/wiki.js"
 import { addOrder, ORDER_SCOPES, ordersFor, ordersText, removeOrder, type OrderScope } from "./core/memory-orders.js"
+import { liveStore } from "./core/memory-home.js"
 import { outboundRedact, redactHandler } from "./redact.js"
 import type { RecallConfig } from "./core/config.js"
 import { createHostFlag } from "./core/host-flag.js"
@@ -41,14 +42,14 @@ export interface MemoryOptions {
   recall?: RecallConfig
   /** Embeddings of the recall (WORKBENCH D9): the mode, model, daemon client and workbench switch. Absent: lexical only. */
   recallEmbeddings?: RecallEmbeddings
-  /** `memory.store` is `opencode` (2.4.42): while OpenCode's `home_memory` is on too, recall injects nothing (OpenCode does). */
+  /** This process started with the memory in OpenCode's folder; after a move the pointer decides (2.4.42). There, while OpenCode's `home_memory` is on too, recall injects nothing (OpenCode does). */
   yieldToHomeMemory?: boolean
 }
 
-/** One flag read per call, cached a minute (core/host-flag.ts): is OpenCode's home_memory on? */
-function yieldToHomeMemory(ctx: Plugin.Context): () => Promise<boolean> {
+/** Is the memory in OpenCode's folder now, with its home_memory on? Asked per call: the memory can move while this process runs. */
+function yieldToHomeMemory(ctx: Plugin.Context, started: "apex" | "opencode"): () => Promise<boolean> {
   const flag = createHostFlag(ctx, "home_memory")
-  return async () => (await flag()) === "on"
+  return async () => liveStore(started) === "opencode" && (await flag()) === "on"
 }
 
 /** Wiki activa tras `register`; la usa `memoryOrdersFor` (el codazo no recibe opciones). */
@@ -119,7 +120,7 @@ export function register(
         redact: (text) => (redact ? redact(text)?.redacted : outboundRedact?.(text)),
         ...(options.extra ? { extra: options.extra } : {}),
         ...(options.recallEmbeddings ? { embeddings: options.recallEmbeddings } : {}),
-        ...(options.yieldToHomeMemory ? { yieldTo: yieldToHomeMemory(ctx) } : {}),
+        yieldTo: yieldToHomeMemory(ctx, options.yieldToHomeMemory ? "opencode" : "apex"),
       })
     }
 

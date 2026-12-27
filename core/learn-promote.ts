@@ -16,6 +16,8 @@ import { isLearnedSkillId } from "./learn-proposals.js"
 export interface PromoteInput {
   /** Almacén de apex (`learnDirectory()`): de aquí sale la skill. */
   readonly learnDir: string
+  /** Carpeta donde están ahora las skills aprendidas (core/memory-home.ts liveSkills). Sin valor, la del almacén de apex. */
+  readonly skillsDir?: string
   /** Directorio de destino: se escribe `<promoteDir>/<id>/SKILL.md`. */
   readonly promoteDir: string
   readonly id: string
@@ -31,7 +33,8 @@ export type PromoteResult =
 export function promoteSkill(input: PromoteInput): PromoteResult {
   const { learnDir, id, now } = input
   if (!isLearnedSkillId(id)) return { ok: false, error: `not a learned skill id: ${id || "(empty)"}` }
-  const source = learnedSkillPath(learnDir, id)
+  // From the folder the memory is in now: after a move the one in apex's store is an old backup.
+  const source = input.skillsDir ? join(input.skillsDir, id, "SKILL.md") : learnedSkillPath(learnDir, id)
   if (!existsSync(source)) return { ok: false, error: `no learned skill ${id}` }
   const target = join(input.promoteDir, id, "SKILL.md")
   // Nunca sobre la propia skill (un `promote.dir` que apunte al almacén la pisaría).

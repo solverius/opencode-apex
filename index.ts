@@ -83,7 +83,7 @@ import { autonomyState, effectiveModules, featureStates, moduleStates } from "./
 import { register as registerMemory, memoryOrdersFor } from "./memory.js"
 import { register as registerMemoryImport } from "./memory-import.js"
 import { createSourceIndex } from "./core/memory-sources.js"
-import { applyMemoryStore, ensureOpencodeStore } from "./core/memory-store.js"
+import { applyMemoryStore, ensureOpencodeStore, opencodeStore } from "./core/memory-store.js"
 import { explicitStore, readPointer, resolveMemoryStore } from "./core/memory-home.js"
 import { outboundRedact } from "./redact.js"
 import { setMemoryOrdersProvider } from "./core/memory-track.js"
@@ -438,7 +438,9 @@ export default Plugin.define({
         yield* isolate("memory sync", registerMemorySync(ctx, {
           ...(validatedConfig.memorySync ?? {}),
           wikiDir: moduleConfigs.advisor.learn?.wiki?.dir ?? defaultWikiDir(),
-          ...(homeStore ? { docsDir: homeStore.docsDir } : {}),
+          // Always given: a move while this process runs decides whether they count (core/memory-sync-cycle.ts syncsDocs).
+          docsDir: (homeStore ?? opencodeStore()).docsDir,
+          store: resolvedStore.store,
         }))
       }
 

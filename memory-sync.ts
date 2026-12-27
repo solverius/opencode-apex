@@ -24,6 +24,7 @@ import {
   readSyncState,
   runCycle,
   statusText,
+  syncsDocs,
   type CycleResult,
   type CycleTrigger,
   type SyncConfig,
@@ -43,6 +44,8 @@ export interface MemorySyncOptions {
   wikiDir: string
   /** The OpenCode workspace docs/ folder (`memory.store: "opencode"`): synced as `docs/`. Never scripts/. */
   docsDir?: string
+  /** The store this process started with: `docsDir` counts only while memory is in OpenCode's folder. */
+  store?: "apex" | "opencode"
 }
 
 /** How long after the last wiki write the write trigger fires, and how often it looks. */
@@ -155,7 +158,7 @@ export function createController(
     status: () => {
       // Which folder this machine syncs (2.4.42): the one the memory is in now, and whether its docs/ go along.
       const pointer = readPointer()
-      const where = `\nlocal store: ${pointer ? `${pointer.store} (${liveDir(paths.wikiDir)})` : paths.wikiDir}${paths.docsDir !== undefined && pointer?.store !== "apex" ? ", docs/ synced" : ", docs/ not synced"}`
+      const where = `\nlocal store: ${pointer ? `${pointer.store} (${liveDir(paths.wikiDir)})` : paths.wikiDir}${syncsDocs(paths) ? ", docs/ synced" : ", docs/ not synced"}`
       return statusText(config, readSyncState(paths.stateDir), Date.now(), cell.running !== undefined, redactOn() ? "" : PUSH_DISABLED_NO_REDACT) + where
     },
     writeTick: async (now = Date.now()) => {
@@ -179,7 +182,7 @@ export function register(ctx: Plugin.Context, options: MemorySyncOptions): Effec
       return
     }
     const { config } = parsed
-    const paths: SyncPaths = { wikiDir: options.wikiDir, stateDir: memorySyncDirectory(), ...(options.docsDir ? { docsDir: options.docsDir } : {}) }
+    const paths: SyncPaths = { wikiDir: options.wikiDir, stateDir: memorySyncDirectory(), ...(options.docsDir ? { docsDir: options.docsDir } : {}), ...(options.store ? { store: options.store } : {}) }
     const cell = defaultCell()
     const log = (level: "info" | "warn" | "error", text: string) => pluginLog(level, `[apex.memory-sync] ${text}`)
     const controller = createController(config, paths, cell, log)

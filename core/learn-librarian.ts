@@ -94,8 +94,11 @@ export function librarianPermissions(
 
 /** Allowlist del hook para `ask` del bibliotecario: lo que sus allows cubren (wiki y herramientas de decisión). */
 export function librarianAllows(opts: LibrarianWikiOptions): HiddenAllow[] {
-  const root = opts.wikiDir.replace(/\/+$/, "")
-  const inside = (resource: string) => resource === root || resource.startsWith(`${root}/`)
+  // Se lee en cada consulta: la memoria puede mudarse con el proceso abierto.
+  const inside = (resource: string) => {
+    const root = opts.wikiDir.replace(/\/+$/, "")
+    return resource === root || resource.startsWith(`${root}/`)
+  }
   return [
     { action: "execute" },
     { action: LIBRARIAN_STAGE_TOOL },
@@ -264,16 +267,31 @@ export function librarianPromptFingerprint(): string {
   return promptFingerprint((globalThis as Record<symbol, string | undefined>)[LIBRARIAN_PROMPT_KEY] ?? "")
 }
 
+/** Where each instance's librarian was last told the wiki is, and where it is now. */
+const librarianWikis = new WeakMap<object, { told: string; readonly now: () => string }>()
+
+/**
+ * After a memory move the librarian of a process that was already open would go on reading (and be allowed to read only) the old
+ * folder: its prompt and permissions are written again. Called before each request to it.
+ */
+export async function followLibrarianWiki(ctx: Plugin.Context): Promise<void> {
+  const known = librarianWikis.get(ctx)
+  if (!known || known.told === known.now()) return
+  await Effect.runPromise(ctx.agent.reload())
+}
+
 /** Define (upsert) el agente oculto del bibliotecario. */
 export function ensureLibrarianAgent(
   ctx: Plugin.Context,
   options: { model?: string; wikiDir?: string },
 ): Effect.Effect<void, never, Scope.Scope> {
   return Effect.gen(function* () {
-    const wiki: LibrarianWikiOptions = { wikiDir: options.wikiDir ?? defaultWikiDir() }
+    const configured = options.wikiDir ?? defaultWikiDir()
+    const wiki: LibrarianWikiOptions = { get wikiDir() { return liveDir(configured) } }
+    const known = { told: wiki.wikiDir, now: () => wiki.wikiDir }
+    librarianWikis.set(ctx, known)
     // Prompt de apex; el `system` nativo lo reemplaza y `agents.apex-librarian.promptAppend` va en un hook (core/agent-append.ts).
-    const system = librarianSystemPrompt(wiki)
-    recordLibrarianPrompt(effectivePrompt(LIBRARIAN_AGENT_ID, system))
+    recordLibrarianPrompt(effectivePrompt(LIBRARIAN_AGENT_ID, librarianSystemPrompt(wiki)))
     // Best-effort: sin la estructura, el bibliotecario solo no puede escribir; apex sigue cargando.
     try {
       wikiBootstrap(wiki.wikiDir)
@@ -285,6 +303,9 @@ export function ensureLibrarianAgent(
       ? { providerID: options.model.slice(0, slash), id: options.model.slice(slash + 1) }
       : undefined
     yield* ctx.agent.transform((editor) => {
+      const system = librarianSystemPrompt(wiki)
+      if (known.told !== wiki.wikiDir) recordLibrarianPrompt(effectivePrompt(LIBRARIAN_AGENT_ID, system))
+      known.told = wiki.wikiDir
       editor.update(LIBRARIAN_AGENT_ID, (agent) => {
         agent.name = LIBRARIAN_AGENT_ID as never
         agent.description = "apex librarian: decides on learning proposals (create, update, discard)"
