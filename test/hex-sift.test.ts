@@ -138,6 +138,12 @@ try {
     await w.controller.run("command")
     check("another speech model: read again", clips(w).find((c) => c.status === "passed")!.seen !== before)
 
+    w.advance(31 * 86_400_000)
+    await w.controller.run("command")
+    await w.hex.setVocabulary([{ term: "Otrotermino", soundsLike: [] }])
+    await w.controller.run("command")
+    check("a dictation whose text was deleted stays as it was", clips(w).filter((c) => c.status === "passed").every((c) => c.hex === undefined) && count(w, "passed") === 1)
+
     const m = mk({ check: answers(() => true) })
     fill(m)
     await m.controller.run("command")

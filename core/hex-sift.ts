@@ -105,6 +105,9 @@ export async function sift(deps: SiftDeps): Promise<string[]> {
         const c = s.clips[id]
         if (!c) continue
         if (!doubt) {
+          // Its text is deleted after 30 days: what looked right stays so, and nothing else can be read.
+          c.seen = print
+          if (c.status === "passed") continue
           c.status = "skipped"
           c.note = "text gone"
           continue
