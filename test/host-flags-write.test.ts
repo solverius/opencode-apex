@@ -10,6 +10,16 @@ const APEX = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
 const { createHostFlags, planFlagEdit } = await import(`${APEX}/core/host-flags.ts`)
 const { renderResult, renderView } = await import(`${APEX}/host-flags.ts`)
 
+const everyModule = { plan: true, compaction: true, memory: true, credInject: true, swarm: true }
+if (process.argv[2] === "racer") {
+  // One of the two OpenCode processes of the race below: both apply at the same instant.
+  const [globalDir, stateFile, at] = process.argv.slice(3) as [string, string, string]
+  const racer = createHostFlags({ globalDir, stateFile, env: () => undefined, hostVersion: () => "2.6.6", modules: () => everyModule })
+  while (Date.now() < Number(at)) {}
+  console.log((await racer.apply({ automatic: true })).code)
+  process.exit(0)
+}
+
 let failed = 0
 const check = (name: string, ok: boolean, detail: unknown = "") => {
   if (!ok) failed++
@@ -17,7 +27,7 @@ const check = (name: string, ok: boolean, detail: unknown = "") => {
 }
 const base = mkdtempSync(join(tmpdir(), "apex-hostflags-"))
 let n = 0
-const allOn = { plan: true, compaction: true, memory: true, credInject: true, swarm: true }
+const allOn = everyModule
 function setup(opts: { files?: Record<string, string>; version?: string; env?: string; modules?: any; busy?: boolean } = {}) {
   const root = join(base, `c${++n}`)
   const globalDir = join(root, "cfg", "opencode")
@@ -147,6 +157,51 @@ const json = (s: string) => JSON.parse(s.replace(/\/\/.*$/gm, "").replace(/,(\s*
   check("two at once: flags present and the file valid", doc.experimental.media_blob === true && doc.model === "m")
   const u = await t.service.undo()
   check("two at once: undo returns the file to its start", u.written && JSON.parse(t.read()).experimental === undefined)
+}
+{
+  // F1: the same with two real processes, ten times. Whoever loses the race must not erase what the winner remembers.
+  const rounds = await Promise.all(
+    Array.from({ length: 10 }, async (_, i) => {
+      const t = setup({ files: { "opencode.json": "{}" } })
+      const at = String(Date.now() + 1500 + i * 150)
+      const race = () => Bun.spawn([process.execPath, import.meta.path, "racer", t.globalDir, t.stateFile, at], { stdout: "pipe", stderr: "inherit" })
+      const codes = await Promise.all([race(), race()].map(async (p) => (await new Response(p.stdout).text()).trim()))
+      const written = Object.keys(JSON.parse(t.read()).experimental ?? {}).length
+      const undone = (await t.service.undo()).changes.length
+      return { codes: codes.sort().join(), written, undone }
+    }),
+  )
+  check("two processes at once: undo still gives everything back, every time", rounds.every((r) => r.written > 5 && r.undone === r.written), rounds)
+  check("two processes at once: one writes, the other finds nothing to do", rounds.every((r) => r.codes === "nothing,written"), rounds.map((r) => r.codes))
+}
+{
+  // F1: the "already told" mark of suggest mode shares the state file: it must not bring back a state that changed meanwhile.
+  const t = setup({ files: { "opencode.json": "{}" } })
+  await Promise.all([t.service.apply(), t.service.announced("h1")])
+  check("announced at the same time as apply: what apex wrote is still remembered", Object.keys((await t.service.readState()).flags).length > 5)
+}
+{
+  // F2: undo in manage mode is a decision, not a pause of ten minutes.
+  const t = setup({ files: { "opencode.json": `{ "model": "m" }` } })
+  const first = await t.service.apply({ automatic: true })
+  await t.service.undo()
+  const again = await t.service.apply({ automatic: true })
+  check("undo, then an automatic apply: nothing is written again", first.written && !again.written && again.code === "nothing" && JSON.parse(t.read()).experimental === undefined, again)
+  const v = await t.service.view()
+  check("the table says so", v.lines.some((l: any) => l.name === "media_blob" && l.status === "undone") && renderView(v, "manage").includes("you undid"))
+  const mine = await t.service.apply()
+  check("the person's own apply sets them again", mine.written && mine.changes.length === first.changes.length, mine)
+  const st = await t.service.readState()
+  check("and from then on they are apex's as before", (st.undone ?? []).length === 0 && (await t.service.apply({ automatic: true })).code === "nothing" && Object.keys(st.flags).length === first.changes.length)
+}
+{
+  // F4: OpenCode reads the block of the last file that has one, alone. What the other says does not count.
+  const t = setup({ files: { "opencode.json": `{ "experimental": { "media_blob": true, "machines": false } }`, "opencode.jsonc": `{ "experimental": { "sqlite_fts": false } }` } })
+  const line = async (name: string) => (await t.service.view()).lines.find((l: any) => l.name === name) as any
+  check("a flag only in the first file's block is not on", (await line("media_blob")).status === "will-set" && (await line("media_blob")).current === undefined, await line("media_blob"))
+  check("one in the last file's block is the person's", (await line("sqlite_fts")).status === "yours-differs")
+  await t.service.apply()
+  check("apply writes the last file and leaves the other alone", json(t.read("opencode.jsonc")).experimental.media_blob === true && JSON.parse(t.read()).experimental.machines === false)
 }
 {
   // symlinked file: the real file is edited, the link stays

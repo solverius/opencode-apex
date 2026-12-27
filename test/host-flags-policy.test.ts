@@ -13,7 +13,7 @@ const check = (name: string, ok: boolean, detail: unknown = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${name}${ok || detail === "" ? "" : ` ${JSON.stringify(detail)}`}`)
 }
 const allOn = { plan: true, compaction: true, memory: true, credInject: true, swarm: true }
-const base = { hostVersion: "2.6.6", env: undefined, block: undefined, ownBlock: undefined, state: EMPTY_STATE, modules: allOn }
+const base = { hostVersion: "2.6.6", env: undefined, block: undefined, state: EMPTY_STATE, modules: allOn }
 const line = (plan: any, name: string) => plan.lines.find((l: any) => l.name === name)
 const change = (plan: any, name: string) => plan.changes.find((c: any) => c.name === name)
 
@@ -38,10 +38,10 @@ check("swarm module off: codemode_agents untouched", !change(plan, "codemode_age
 check("a module that is on still turns its flag off", change(plan, "compaction_jobs")?.value === false)
 
 // The person's flags are never overwritten
-plan = planHostFlags({ ...base, block: { media_blob: false, home_memory: true }, ownBlock: { media_blob: false, home_memory: true } })
+plan = planHostFlags({ ...base, block: { media_blob: false, home_memory: true } })
 check("person's false stays", !change(plan, "media_blob") && line(plan, "media_blob").status === "yours-differs")
 check("person's true over our off stays", !change(plan, "home_memory") && line(plan, "home_memory").setBy === "you")
-plan = planHostFlags({ ...base, block: { sqlite_fts: true }, ownBlock: { sqlite_fts: true } })
+plan = planHostFlags({ ...base, block: { sqlite_fts: true } })
 check("person's same value: nothing to do", !change(plan, "sqlite_fts") && line(plan, "sqlite_fts").status === "yours-same")
 
 // OPENCODE_FLAGS
@@ -66,25 +66,25 @@ check("newer host: published flags written", !!change(plan, "media_blob") && !!c
 check("hostKnows: 2.6.0 knows idle_compaction", hostKnows(HOST_FLAG_RULES.find((r: any) => r.name === "idle_compaction"), "2.6.0") === "known")
 
 // Obsolete keys are reported, never removed
-plan = planHostFlags({ ...base, hostVersion: "2.6.7", block: { idle_compaction: true, session_tools: true, media_blob: true }, ownBlock: { idle_compaction: true, session_tools: true, media_blob: true } })
+plan = planHostFlags({ ...base, hostVersion: "2.6.7", block: { idle_compaction: true, session_tools: true, media_blob: true } })
 check("obsolete: removed + deprecated keys listed", plan.obsolete.includes("idle_compaction") && plan.obsolete.includes("session_tools") && !plan.obsolete.includes("media_blob"))
 check("obsolete: no change removes them", !plan.changes.some((c: any) => c.value === undefined))
 
 // requires
-plan = planHostFlags({ ...base, block: { full_codemode: false }, ownBlock: { full_codemode: false } })
+plan = planHostFlags({ ...base, block: { full_codemode: false } })
 check("codemode_repl waits for full_codemode", !change(plan, "codemode_repl") && line(plan, "codemode_repl").status === "needs-other")
 plan = planHostFlags(base)
 check("codemode_repl written together with full_codemode", change(plan, "codemode_repl")?.value === true)
 
 // Ownership: apex's own flags
-const owned = { version: 1, file: "/x", createdBlock: true, hash: "h", flags: { home_memory: { value: false, at: 1 }, media_blob: { value: true, at: 1 } } }
-plan = planHostFlags({ ...base, state: owned, block: { home_memory: false, media_blob: true }, ownBlock: { home_memory: false, media_blob: true } })
+const owned = { version: 1, file: "/x", createdBlock: true, flags: { home_memory: { value: false, at: 1 }, media_blob: { value: true, at: 1 } } }
+plan = planHostFlags({ ...base, state: owned, block: { home_memory: false, media_blob: true } })
 check("owned and as wanted: ok, no change", line(plan, "home_memory").status === "ok" && !change(plan, "home_memory"))
-plan = planHostFlags({ ...base, modules: { ...allOn, memory: false }, state: owned, block: { home_memory: false, media_blob: true }, ownBlock: { home_memory: false, media_blob: true } })
+plan = planHostFlags({ ...base, modules: { ...allOn, memory: false }, state: owned, block: { home_memory: false, media_blob: true } })
 check("owned, module turned off: removed again", change(plan, "home_memory")?.value === undefined && line(plan, "home_memory").status === "will-remove")
-plan = planHostFlags({ ...base, state: owned, block: { home_memory: true, media_blob: true }, ownBlock: { home_memory: true, media_blob: true } })
+plan = planHostFlags({ ...base, state: owned, block: { home_memory: true, media_blob: true } })
 check("person changed an owned flag: becomes theirs, released", !change(plan, "home_memory") && plan.released.includes("home_memory"))
-plan = planHostFlags({ ...base, state: owned, block: { media_blob: true }, ownBlock: { media_blob: true } })
+plan = planHostFlags({ ...base, state: owned, block: { media_blob: true } })
 check("person deleted an owned flag: not put back", !change(plan, "home_memory") && line(plan, "home_memory").note === "you removed it")
 
 // Module detection

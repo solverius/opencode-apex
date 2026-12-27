@@ -4,12 +4,14 @@
  *
  * Rules, all tested in test/host-flags-*.test.ts:
  *  - `hostFlags.mode` "off" (default): nothing is read or written.
- *  - A flag the person already wrote is never touched, whatever its value. Flags apex wrote are remembered in a state file with their value
- *    and the hash of the file right after the write; if the person changes one, it becomes theirs.
+ *  - A flag the person already wrote is never touched, whatever its value. Flags apex wrote are remembered in a state file with their
+ *    value; if the person changes one, it becomes theirs. State and config are read and written under one lock, shared by every process.
+ *  - What the person undid stays undone: only their own `apply` sets it again, never an automatic one.
  *  - `OPENCODE_FLAGS` beats the file: a flag it names (or `all`, for flags that are not opt-in only) is not written.
  *  - A flag the installed OpenCode does not know (version unknown, older than `since`, newer than `lastSeen`) is never written.
  *  - One write per batch, through core/settings-jsonc.ts: comments and format kept, backup, hash check, lock, read-back.
- *  - Only the global user file; never a repository's. Several files: the one that already has an `experimental` block, else the last one.
+ *  - Only the global user file; never a repository's. Several files: the last one with an `experimental` block (OpenCode reads that block
+ *    alone, as a whole), else the last one.
  */
 
 import { createHash } from "node:crypto"
@@ -17,7 +19,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { applyEdits, findNodeAtLocation, modify, parse as parseJsonc, parseTree, type ParseError } from "jsonc-parser"
 import { DEPRECATED_HOST_FLAGS, HOST_FLAG_RULES, hostKnows, type FlagModule, type HostFlagRule } from "./host-flags-table.js"
-import { commitEdit, readConfigText, SettingsWriteError, sha256 } from "./settings-jsonc.js"
+import { commitEdit, readConfigText, SettingsWriteError, sha256, withLock } from "./settings-jsonc.js"
 
 export type HostFlagsMode = "off" | "suggest" | "manage"
 export type Modules = Readonly<Record<FlagModule, boolean>>
@@ -35,6 +37,7 @@ export type LineStatus =
   | "unsupported" // this OpenCode does not know the flag (or its version is unknown)
   | "not-proposed"
   | "needs-other" // needs another flag that is not on
+  | "undone" // the person ran undo: only their own apply sets it again
 
 export interface FlagLine {
   readonly name: string
@@ -66,22 +69,20 @@ export interface HostFlagsState {
   readonly file: string
   /** The `experimental` block did not exist before apex wrote: remove it when it ends up empty. */
   readonly createdBlock: boolean
-  /** sha256 of the file text right after apex's last write. */
-  readonly hash: string
   readonly flags: Readonly<Record<string, OwnedFlag>>
+  /** Flags the person gave back with undo: an automatic write leaves them alone. Their own apply clears the list. */
+  readonly undone?: readonly string[]
   /** Hash of the last proposal told to the person (suggest mode), so it is said once. */
   readonly announced?: string
 }
 
-export const EMPTY_STATE: HostFlagsState = { version: 1, file: "", createdBlock: false, hash: "", flags: {} }
+export const EMPTY_STATE: HostFlagsState = { version: 1, file: "", createdBlock: false, flags: {} }
 
 export interface PlanInput {
   readonly hostVersion: string | undefined
   readonly env: string | undefined
-  /** `experimental` of every global file, merged (what the person wrote). undefined: no block anywhere. */
+  /** The `experimental` block OpenCode reads: the one of the last global file that has one. undefined: no block anywhere. */
   readonly block: Record<string, unknown> | undefined
-  /** `experimental` of the target file only: ownership is judged here. */
-  readonly ownBlock: Record<string, unknown> | undefined
   readonly state: HostFlagsState
   readonly modules: Modules
   readonly usesBifrost?: boolean
@@ -113,7 +114,7 @@ function bool(value: unknown): boolean | undefined {
 export function planHostFlags(input: PlanInput): Plan {
   const rules = input.rules ?? HOST_FLAG_RULES
   const block = input.block ?? {}
-  const own = input.ownBlock ?? {}
+  const undone = new Set(input.state.undone ?? [])
   const lines: FlagLine[] = []
   const changes: FlagChange[] = []
   const released: string[] = []
@@ -128,8 +129,8 @@ export function planHostFlags(input: PlanInput): Plan {
   const owned = new Set<string>()
   const gone = new Set<string>()
   for (const [name, entry] of Object.entries(input.state.flags)) {
-    if (bool(own[name]) === entry.value) owned.add(name)
-    else if (own[name] === undefined) gone.add(name) // the person deleted it: their decision, apex does not put it back
+    if (bool(block[name]) === entry.value) owned.add(name)
+    else if (block[name] === undefined) gone.add(name) // the person deleted it: their decision, apex does not put it back
     else released.push(name)
   }
 
@@ -192,6 +193,10 @@ export function planHostFlags(input: PlanInput): Plan {
     }
     if (!rule.value && rule.optInOnly) {
       stop("default-off", "", "off already unless someone names it")
+      continue
+    }
+    if (undone.has(rule.name)) {
+      stop("undone", "you", "you undid it; /apex-flags apply sets it again")
       continue
     }
     changes.push({ name: rule.name, value: rule.value })
@@ -346,10 +351,16 @@ export async function readState(file: string): Promise<HostFlagsState> {
     for (const [name, entry] of Object.entries(parsed.flags)) {
       if (isObject(entry) && typeof entry.value === "boolean") flags[name] = { value: entry.value, at: typeof entry.at === "number" ? entry.at : 0 }
     }
-    return { version: 1, file: parsed.file, createdBlock: parsed.createdBlock === true, hash: typeof parsed.hash === "string" ? parsed.hash : "", flags, ...(typeof parsed.announced === "string" ? { announced: parsed.announced } : {}) }
+    const undone = Array.isArray(parsed.undone) ? parsed.undone.filter((name): name is string => typeof name === "string") : []
+    return { version: 1, file: parsed.file, createdBlock: parsed.createdBlock === true, flags, ...(undone.length > 0 ? { undone } : {}), ...(typeof parsed.announced === "string" ? { announced: parsed.announced } : {}) }
   } catch {
     return EMPTY_STATE
   }
+}
+
+/** Nothing written by apex, but what the person undid is still remembered. */
+function emptied(undone: readonly string[] | undefined): HostFlagsState {
+  return undone && undone.length > 0 ? { ...EMPTY_STATE, undone } : EMPTY_STATE
 }
 
 async function writeState(file: string, state: HostFlagsState): Promise<void> {
@@ -362,8 +373,28 @@ async function writeState(file: string, state: HostFlagsState): Promise<void> {
 export function createHostFlags(deps: HostFlagsDeps) {
   const now = deps.now ?? (() => Date.now())
 
+  /**
+   * One at a time, in this process and among every OpenCode on the machine that shares the state file: the state and the config are read
+   * and written under the same lock, so a process that loses the race never puts back what it read before the other one wrote.
+   */
+  function exclusive<T>(failed: (message: string) => T, run: () => Promise<T>): Promise<T> {
+    return serial(async () => {
+      let entered = false
+      try {
+        await mkdir(dirname(deps.stateFile), { recursive: true })
+        return await withLock(deps.stateFile, () => {
+          entered = true
+          return run()
+        })
+      } catch (error) {
+        if (entered) throw error
+        return failed(error instanceof SettingsWriteError ? "another OpenCode is changing the flags: try again" : `the state folder cannot be written: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
+  }
+
   /** Which file to write: the one with an `experimental` block (the later when both have one), else the last existing, else a new opencode.json. */
-  async function target(): Promise<{ file: string; text: string; block: Record<string, unknown> | undefined; merged: Record<string, unknown> | undefined }> {
+  async function target(): Promise<{ file: string; text: string; block: Record<string, unknown> | undefined }> {
     const items: { file: string; text: string; block: Record<string, unknown> | undefined }[] = []
     for (const name of FILES) {
       const file = join(deps.globalDir, name)
@@ -373,8 +404,7 @@ export function createHostFlags(deps: HostFlagsDeps) {
     }
     const withBlock = items.filter((item) => item.block !== undefined)
     const chosen = withBlock.at(-1) ?? items.at(-1) ?? { file: join(deps.globalDir, FILES[0]), text: "", block: undefined }
-    const blocks = items.map((item) => item.block).filter((block): block is Record<string, unknown> => block !== undefined)
-    return { file: chosen.file, text: chosen.text, block: chosen.block, merged: blocks.length > 0 ? Object.assign({}, ...blocks) : undefined }
+    return chosen
   }
 
   async function exists(file: string): Promise<boolean> {
@@ -390,8 +420,7 @@ export function createHostFlags(deps: HostFlagsDeps) {
     return {
       hostVersion: deps.hostVersion(),
       env: deps.env(),
-      block: t.merged,
-      ownBlock: t.block,
+      block: t.block,
       state,
       modules: deps.modules(),
       usesBifrost: deps.usesBifrost?.() ?? false,
@@ -404,7 +433,7 @@ export function createHostFlags(deps: HostFlagsDeps) {
       const t = await target()
       const state = await readState(deps.stateFile)
       const movedMessage = state.file && state.file !== t.file && Object.keys(state.flags).length > 0 ? `apex wrote flags in ${state.file}; run undo before changing files` : undefined
-      const plan = planHostFlags(inputFor(t, state.file === t.file ? state : EMPTY_STATE))
+      const plan = planHostFlags(inputFor(t, state.file === t.file ? state : { ...EMPTY_STATE, ...(state.undone ? { undone: state.undone } : {}) }))
       return { file: t.file, lines: plan.lines, obsolete: plan.obsolete, ...(movedMessage ? { problem: movedMessage } : {}) }
     } catch (error) {
       return { file: "", lines: [], obsolete: [], problem: error instanceof SettingsWriteError ? `${error.message}: nothing was touched` : "could not read the config" }
@@ -413,7 +442,7 @@ export function createHostFlags(deps: HostFlagsDeps) {
 
   /** Applies the plan in ONE write. `automatic` waits while a session works. */
   function apply(options: { automatic?: boolean } = {}): Promise<ApplyResult> {
-    return serial(async () => {
+    return exclusive<ApplyResult>((message) => ({ written: false, code: "error", changes: [], message }), async () => {
       if (options.automatic && deps.busy?.()) return { written: false, code: "busy", changes: [] }
       for (let attempt = 0; attempt < 2; attempt++) {
         let t: Awaited<ReturnType<typeof target>>
@@ -422,12 +451,15 @@ export function createHostFlags(deps: HostFlagsDeps) {
         } catch (error) {
           return { written: false, code: "refused", changes: [], message: error instanceof Error ? error.message : String(error) }
         }
-        const state = await readState(deps.stateFile)
+        const stored = await readState(deps.stateFile)
+        // The person's own apply asks for everything again, also what they undid.
+        const { undone, ...rest } = stored
+        const state: HostFlagsState = options.automatic ? stored : rest
         if (state.file && state.file !== t.file && Object.keys(state.flags).length > 0) {
           return { written: false, code: "moved", changes: [], file: t.file, message: `apex wrote flags in ${state.file}; undo them before the file changes` }
         }
         const plan = planHostFlags(inputFor(t, state))
-        const released = plan.released.length > 0
+        const released = plan.released.length > 0 || state.undone !== undone
         if (plan.changes.length === 0 && !released) return { written: false, code: "nothing", changes: [] }
         // Flags that fell out of the state (the person changed or deleted them) are saved without touching the file.
         const keep = { ...state.flags }
@@ -448,13 +480,13 @@ export function createHostFlags(deps: HostFlagsDeps) {
           if (change.value === undefined) delete owned[change.name]
           else owned[change.name] = { value: change.value, at: now() }
         }
-        const next: HostFlagsState = { version: 1, file: t.file, createdBlock, hash: sha256(after), flags: owned }
+        const next: HostFlagsState = { version: 1, file: t.file, createdBlock, flags: owned, ...(state.undone ? { undone: state.undone } : {}) }
         // State first: if the write then fails, the remembered values are not in the file and are harmless.
-        await writeState(deps.stateFile, Object.keys(owned).length > 0 ? next : EMPTY_STATE)
+        await writeState(deps.stateFile, Object.keys(owned).length > 0 ? next : emptied(state.undone))
         try {
           await commitEdit(t.file, sha256(t.text), after)
         } catch (error) {
-          await writeState(deps.stateFile, state)
+          await writeState(deps.stateFile, stored)
           if (error instanceof SettingsWriteError && error.code === "conflict" && attempt === 0) continue
           return { written: false, code: error instanceof SettingsWriteError && error.code === "conflict" ? "conflict" : "error", changes: [], file: t.file, message: error instanceof Error ? error.message : String(error) }
         }
@@ -466,7 +498,7 @@ export function createHostFlags(deps: HostFlagsDeps) {
 
   /** Gives back exactly what apex wrote: a flag still at apex's value is removed; one the person changed is left. */
   function undo(): Promise<ApplyResult & { left: readonly string[] }> {
-    return serial(async () => {
+    return exclusive<ApplyResult & { left: readonly string[] }>((message) => ({ written: false, code: "error", changes: [], left: [], message }), async () => {
       const state = await readState(deps.stateFile)
       const names = Object.keys(state.flags)
       if (names.length === 0 || !state.file) return { written: false, code: "nothing", changes: [], left: [] }
@@ -496,7 +528,7 @@ export function createHostFlags(deps: HostFlagsDeps) {
             return { written: false, code: "error", changes: [], left, file: state.file, message: error instanceof Error ? error.message : String(error) }
           }
         }
-        await writeState(deps.stateFile, EMPTY_STATE)
+        await writeState(deps.stateFile, emptied([...new Set([...(state.undone ?? []), ...mine])]))
         return { written: changes.length > 0, code: changes.length > 0 ? "written" : "nothing", changes, left, file: state.file, ...(changes.length > 0 ? { backup: `${state.file}.apex.bak` } : {}) }
       }
       return { written: false, code: "conflict", changes: [], left: [] }
@@ -504,10 +536,13 @@ export function createHostFlags(deps: HostFlagsDeps) {
   }
 
   async function announced(hash: string): Promise<boolean> {
-    const state = await readState(deps.stateFile)
-    if (state.announced === hash) return true
-    await writeState(deps.stateFile, { ...state, announced: hash })
-    return false
+    // A lock that cannot be taken: not said now, the next idle session tries again.
+    return exclusive<boolean>(() => true, async () => {
+      const state = await readState(deps.stateFile)
+      if (state.announced === hash) return true
+      await writeState(deps.stateFile, { ...state, announced: hash })
+      return false
+    })
   }
 
   return { view, apply, undo, announced, readState: () => readState(deps.stateFile) }
