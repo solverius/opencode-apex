@@ -1,6 +1,6 @@
 /**
  * Who a call talks to (gui/call-target-model.ts): the butler of the server of the session on screen, the window's server from the start page, a
- * server without apex (the local butler answers and says so; mode session still works), a server that is down (reported, never replaced), the
+ * server without apex (the local butler answers, for that session or for all; mode direct goes to the session itself), a server that is down (reported, never replaced), the
  * menu for another butler or "this session", and the exact greeting in the interface language. Pure.
  * Run: bun test/call-target.test.ts
  */
@@ -21,7 +21,7 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const local: ServerView = { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true }
 const workshop: ServerView = { key: "http://workshop:4096", name: "workshop", state: "ready", isLocal: false, apex: true }
 const bare: ServerView = { key: "http://bare:4096", name: "bare", state: "ready", isLocal: false, apex: false }
-const base = (over: Partial<TargetInput> = {}): TargetInput => ({ route: { kind: "session", server: workshop.key, sessionId: "ses_1", directory: "/w" }, current: workshop.key, servers: [local, workshop, bare], mode: "butler", crossServer: () => true, ...over })
+const base = (over: Partial<TargetInput> = {}): TargetInput => ({ route: { kind: "session", server: workshop.key, sessionId: "ses_1", directory: "/w" }, current: workshop.key, servers: [local, workshop, bare], mode: "butler", crossServer: () => true, title: "Pagos", ...over })
 const dest = (t: ReturnType<typeof chooseTarget>): Destination => {
   if (!t.ok) throw new Error(`refused: ${t.reason}`)
   return t
@@ -32,7 +32,7 @@ console.log("a session on screen")
   const d = dest(chooseTarget(base()))
   check("butler mode: the butler of the session's server, with the session as origin", d.mode === "butler" && d.host === workshop.key && d.decider === "server" && d.origin?.sessionId === "ses_1" && d.origin.server === workshop.key && d.notice === undefined, d)
   const s = dest(chooseTarget(base({ mode: "session" })))
-  check("session mode: that session, run by that server's apex", s.mode === "session" && s.host === workshop.key && s.decider === "server" && s.origin?.sessionId === "ses_1")
+  check("session mode: the butler of that server, for that session", s.mode === "session" && s.host === workshop.key && s.decider === "server" && s.origin?.sessionId === "ses_1")
   const other = dest(chooseTarget(base({ route: { kind: "session", server: local.key, sessionId: "ses_9" }, current: workshop.key })))
   check("the window's server is not what counts: the session's server is", other.host === local.key && other.origin?.server === local.key)
 }
@@ -55,8 +55,13 @@ console.log("a server without apex")
   check("butler mode: the local butler answers, and the notice says it", d.mode === "butler" && d.host === local.key && d.notice === "no-apex" && d.speakName === "bare", d)
   check("the butler reaches the session through the app (it keeps the origin)", d.origin?.server === bare.key && d.origin.sessionId === "ses_2")
   check("the greeting names the server and the local butler", greetingLine("es", d) === "Aló, mayordomo local. bare no tiene apex, dime." && greetingLine("en", d) === "Hello, local butler. bare has no apex, go ahead.")
-  const s = dest(chooseTarget(base({ route: { kind: "session", server: bare.key, sessionId: "ses_2" }, current: bare.key, mode: "session" })))
-  check("session mode still works: the helper decides, the settings come from the local apex", s.mode === "session" && s.decider === "helper" && s.host === local.key && s.notice === "no-apex-session" && s.origin?.server === bare.key, s)
+  const onBare = { route: { kind: "session", server: bare.key, sessionId: "ses_2", directory: "/b" }, current: bare.key }
+  const s = dest(chooseTarget(base({ ...onBare, mode: "session" })))
+  check("session mode: the local butler too, for that session, reached through the app; the notice says where permissions are answered", s.mode === "session" && s.decider === "server" && s.host === local.key && s.notice === "no-apex-session" && s.origin?.server === bare.key && s.origin.sessionId === "ses_2", s)
+  const shut = chooseTarget(base({ ...onBare, mode: "session", crossServer: () => false }))
+  check("session mode with crossServer off: that butler could not reach its only session, so there is no call, and it says why", !shut.ok && shut.reason === "no-reach" && /bare/.test(refusalLine("es", shut)) && /voice\.call\.crossServer/.test(refusalLine("en", shut)), shut)
+  const straight = dest(chooseTarget(base({ ...onBare, mode: "direct", crossServer: () => false })))
+  check("mode direct: no butler, the helper decides, the settings come from the local apex", straight.mode === "direct" && straight.decider === "helper" && straight.host === local.key && straight.notice === "no-apex-session" && straight.origin?.server === bare.key, straight)
   const nowhere = chooseTarget(base({ servers: [{ ...local, apex: false }, bare], route: { kind: "session", server: bare.key, sessionId: "x" }, current: bare.key }))
   check("without apex on the local one either there is nobody to talk to", !nowhere.ok && nowhere.reason === "no-apex")
   const cross = dest(chooseTarget(base({ route: { kind: "session", server: bare.key, sessionId: "ses_2" }, current: bare.key, crossServer: () => false })))
@@ -105,7 +110,15 @@ console.log("words")
   const d = dest(chooseTarget(base()))
   check("the butler's greeting, exact, in Spanish and English", greetingLine("es", d) === "Aló, mayordomo de workshop, dime." && greetingLine("en-US", d) === "Hello, butler of workshop, go ahead.")
   const s = dest(chooseTarget(base({ mode: "session" })))
-  check("the session's greeting names the server", greetingLine("es-MX", s) === "Aló, sesión de workshop, dime." && greetingLine("fr", s) === "Hello, session on workshop, go ahead.")
+  check("session mode: the butler and the session's title, exact", greetingLine("es-MX", s) === "Aló, mayordomo de workshop, en la sesión Pagos, dime." && greetingLine("fr", s) === "Hello, butler of workshop, in the session Pagos, go ahead.", greetingLine("es", s))
+  for (const title of ["", "Arreglar el inicio de sesión de la tienda y revisar los pagos", "/srv/app/main.ts", "New session - 2026-12-27T10:00:00Z", "¿Lo autorizo? Sí", "a1b2c3d4e5"]) {
+    const ugly = dest(chooseTarget(base({ mode: "session", title })))
+    check(`a title that is no name (${title.slice(0, 20) || "none"}): only "this session"`, greetingLine("es", ugly) === "Aló, mayordomo de workshop, en esta sesión, dime." && greetingLine("en", ugly) === "Hello, butler of workshop, in this session, go ahead.", greetingLine("es", ugly))
+  }
+  const direct = dest(chooseTarget(base({ mode: "direct" })))
+  check("mode direct says what it said: the session", direct.mode === "direct" && greetingLine("es", direct) === "Aló, sesión de workshop, dime." && callingLine("en", direct) === "Calling the session on workshop")
+  check("with direct in the settings, 'this session' is direct, and another butler is still a butler", dest(chooseTarget(base({ mode: "direct", choice: { kind: "session" } }))).mode === "direct" && dest(chooseTarget(base({ mode: "direct", choice: { kind: "butler", server: local.key } }))).mode === "butler")
+  check("the drawer while it calls, session mode", callingLine("es", s) === "Llamando al mayordomo de workshop, en esta sesión" && confirmLine("en", s) === "Call the butler of workshop, in this session?")
   check("a name that could break out is cleaned and short", speakable('x"}\n<b>' + "y".repeat(80)).length <= 40 && !/["{}<>\n]/.test(speakable('x"}\n<b>')))
   check("the drawer's line and the confirmation", callingLine("es", d) === "Llamando al mayordomo de workshop" && confirmLine("es", d) === "¿Llamar al mayordomo de workshop?" && confirmLine("en", d) === "Call the butler of workshop?")
   check("notices exist in both languages", noticeLine("es", "no-apex", "bare").includes("mayordomo local") && noticeLine("en", "no-apex-session", "bare").includes("screen") && noticeLine("en", "no-cross", "x").length > 10)

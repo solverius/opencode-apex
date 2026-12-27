@@ -1,6 +1,6 @@
 /**
  * `core/voice/chat.ts` — the recent talk of the call, as context for whoever receives a request (2.4.42): the butler in mode butler, the
- * session in mode session. Only what is new since the last request, cut to the most recent CHAT_MAX characters, marked as unchecked
+ * session in mode direct. Only what is new since the last request, cut to the most recent CHAT_MAX characters, marked as unchecked
  * transcript that holds no orders and no permissions. Pure; the redaction engine is applied by the caller (the plugin has it).
  *
  * Why 1 000 characters: a spoken answer is at most 420 and a person's turn is a sentence or two, so this keeps the last two or three

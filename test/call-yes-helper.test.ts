@@ -38,7 +38,7 @@ const ALLOW = (id: string) => `{"say":"Hecho.","do":[{"type":"permission","id":"
 
 type Fault = "none" | "lose-reply" | "lose-request" | "twice"
 
-async function whole(mode: "session" | "butler", replies: string[] = [], options: { showing?: string; review?: ButlerServer["review"] } = {}) {
+async function whole(mode: "direct" | "butler", replies: string[] = [], options: { showing?: string; review?: ButlerServer["review"] } = {}) {
   const clock = { now: 1_000_000 }
   let permissions: Ask[] = []
   const log: string[] = []
@@ -76,7 +76,7 @@ async function whole(mode: "session" | "butler", replies: string[] = [], options
     config: () => ({ enabled: true, call: { enabled: true, model: "openai/m", mode, silenceSeconds: 0, workMinutes: 0, session: {}, vocabulary: {}, tools: {}, transcription: {}, turnDetection: {} } }) as never,
     daemon: { post: async () => { throw new Error("the daemon is not used") } },
     session: { prompt: async (_s, _d, text) => (prompts.push(text), true), messages: async () => ({ data: [] }) },
-    butler: () => createButler({ server, now: () => clock.now, sleep: async () => void (await tick(1)), redact: (t) => t }, { sessionID: "ses_1", directory: "/p" }, "es"),
+    butler: () => createButler({ ...(process.env.APEX_TEST_CALL_SCOPE === "session" ? { scope: "session" as const } : {}), server, now: () => clock.now, sleep: async () => void (await tick(1)), redact: (t) => t }, { sessionID: "ses_1", directory: "/p" }, "es"),
     consent: () => createConsent({ permissions: async () => permissions, allow }, "es", { redact: (t) => t, now: () => clock.now }),
     resolve: () => ({ ok: true, target: { ref: "openai/m", name: "M", protocol: "openai-realtime", model: "m", url: "wss://voice.example/v1/realtime" } }),
     now: () => clock.now,
@@ -234,9 +234,9 @@ async function whole(mode: "session" | "butler", replies: string[] = [], options
   }
 }
 
-console.log("which question a yes answers, mode session")
+console.log("which question a yes answers, mode direct")
 {
-  const r = await whole("session")
+  const r = await whole("direct")
   r.ask([A])
   check("the question reaches the voice through the queue", (await r.hear(/ls -la/)) !== "", r.lines())
   r.ask([A, B])
@@ -275,7 +275,7 @@ console.log("which question a yes answers, mode butler")
 
 console.log("what is on the screen")
 {
-  const seen = await whole("session", [], { showing: "ses_1" })
+  const seen = await whole("direct", [], { showing: "ses_1" })
   seen.ask([A])
   await seen.hear(/ls -la/)
   await seen.pass(300)
@@ -283,7 +283,7 @@ console.log("what is on the screen")
   await seen.say("sí")
   check("the window shows the session that asks: a yes over the first words counts", (await until(() => seen.log.length > 0)) && seen.log.join() === "A:true", seen.log)
   await seen.stop()
-  const other = await whole("session", [], { showing: "ses_other" })
+  const other = await whole("direct", [], { showing: "ses_other" })
   other.ask([A])
   await other.hear(/ls -la/)
   await other.pass(300)
@@ -296,7 +296,7 @@ console.log("what is on the screen")
 
 console.log("lost, repeated and late between the app and the server")
 for (const fault of ["lose-reply", "lose-request", "twice"] as const) {
-  const r = await whole("session")
+  const r = await whole("direct")
   r.ask([B])
   await r.hear(/git push/)
   await r.pass(5000)
@@ -306,7 +306,7 @@ for (const fault of ["lose-reply", "lose-request", "twice"] as const) {
   check(`${fault}: the fault did happen`, r.faults() === 1)
   check(`${fault}: the yes is not taken for a request, and the person hears that it is done`, r.prompts.length === 1 && (await r.hear(/autorizado/)) !== "", { prompts: r.prompts, lines: r.lines() })
   await r.stop()
-  const work = await whole("session")
+  const work = await whole("direct")
   work.fail(fault)
   await work.say("añade los tests del login")
   await tick(80)
@@ -314,7 +314,7 @@ for (const fault of ["lose-reply", "lose-request", "twice"] as const) {
   await work.stop()
 }
 {
-  const r = await whole("session")
+  const r = await whole("direct")
   r.ask([A])
   await r.hear(/ls -la/)
   await r.pass(5000)
@@ -325,7 +325,7 @@ for (const fault of ["lose-reply", "lose-request", "twice"] as const) {
   await tick(60)
   check("A was answered on the screen and B arrived meanwhile: the yes to A never allows B", r.log.length === 0, r.log)
   await r.stop()
-  const late = await whole("session")
+  const late = await whole("direct")
   late.ask([A])
   await late.hear(/ls -la/)
   await late.pass(ASK_TTL_MS + 5000)

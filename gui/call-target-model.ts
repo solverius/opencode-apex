@@ -3,10 +3,11 @@
  * window's route, the servers the app lists and what is known of apex on each, and acts on the answer. Test: test/call-target.test.ts.
  *
  * Rules (docs/WORKBENCH.md#voice-call):
- *   - A session on screen: the butler of THAT session's server; or, in mode session, the session itself.
+ *   - A session on screen: the butler of THAT session's server, for that session only (mode session) or for all of them (mode butler).
  *   - Home, a draft or any other page: the butler of the server the window works with.
- *   - A server without apex has no butler. A butler call falls to the local one (the app's own server) and says so; a call in mode session
- *     still works: the helper talks to the session through the app and the settings come from the local apex. Without apex on either, no call.
+ *   - A server without apex has no butler: the local one (the app's own server) answers, and reaches the session through the app; permissions
+ *     there are answered on the screen. In mode session, if `mayCross` says it may not, there is no call. Without apex on either, no call.
+ *   - Mode direct (a setting, not a button): no butler. The session itself, run by its server's apex or, without one, by the helper.
  *   - A server that is down is reported, never replaced by another one: a call goes where the person is looking or nowhere.
  *   - The menu next to the button picks another butler (any server) or "this session" for one call.
  *   - A butler that is not on the session's server reaches the session through the app, naming the server, when `mayCross` says so.
@@ -73,6 +74,9 @@ export function serverName(name: string, host: string | undefined): string {
   return technical && host ? host.replace(/\.(local|lan|home)$/i, "") : name
 }
 
+/** `direct` comes only from the setting. */
+export type Mode = "session" | "butler" | "direct"
+
 /** A choice made in the menu for one call. */
 export type Choice = { readonly kind: "butler"; readonly server: string } | { readonly kind: "session" }
 
@@ -82,7 +86,7 @@ export interface TargetInput {
   readonly current: string | null
   readonly servers: readonly ServerView[]
   /** `voice.call.mode`, or the selector of the window. */
-  readonly mode: "session" | "butler"
+  readonly mode: Mode
   readonly choice?: Choice
   /** Whether the butler of that server may reach the sessions of the others (`mayCross`). */
   readonly crossServer: (host: string) => boolean
@@ -94,13 +98,13 @@ export type Notice = "no-apex" | "no-apex-session" | "no-cross"
 
 export interface Destination {
   readonly ok: true
-  readonly mode: "session" | "butler"
+  readonly mode: Mode
   /** The server whose apex gives the settings, the credential and (butler mode) the decider. */
   readonly host: string
   readonly hostName: string
   /** Who answers the voice, for the greeting: the server of the butler or of the session. */
   readonly speakName: string
-  /** `server`: the host's apex runs the call; `helper`: the helper decides by itself (a session of a server without apex). */
+  /** `server`: the host's apex runs the call; `helper`: the helper decides by itself (mode direct, a session of a server without apex). */
   readonly decider: "server" | "helper"
   /** The session on screen the call starts from, with its server. */
   readonly origin?: { readonly server: string; readonly serverName: string; readonly sessionId: string; readonly directory: string; readonly title: string }
@@ -112,6 +116,8 @@ export type Refusal =
   | { readonly ok: false; readonly reason: "no-session" }
   | { readonly ok: false; readonly reason: "down"; readonly server: string }
   | { readonly ok: false; readonly reason: "no-apex" }
+  /** The session is on a server without apex and the local butler may not reach other servers. */
+  | { readonly ok: false; readonly reason: "no-reach"; readonly server: string }
 
 export type Target = Destination | Refusal
 
@@ -151,27 +157,36 @@ export function chooseTarget(input: TargetInput): Target {
     if (!hasApex(picked)) return fallToLocal(picked, local, origin, input)
     return butlerAt(picked, origin, input)
   }
-  const mode = input.choice?.kind === "session" ? "session" : input.mode
+  const mode: Mode = input.choice?.kind === "session" ? (input.mode === "direct" ? "direct" : "session") : input.mode
   const target = screenServer!
   if (!alive(target)) return { ok: false, reason: "down", server: speakable(target.name) }
 
   if (mode === "session") {
     if (!origin) return { ok: false, reason: "no-session" }
-    if (hasApex(target)) return { ok: true, mode: "session", host: target.key, hostName: speakable(target.name), speakName: speakable(target.name), decider: "server", origin }
+    if (hasApex(target)) return butlerAt(target, origin, input, "session")
+    if (!local || !hasApex(local)) return { ok: false, reason: "no-apex" }
+    if (!alive(local)) return { ok: false, reason: "down", server: speakable(local.name) }
+    // Its only session is there: a butler that may not reach it has nothing to do.
+    if (!input.crossServer(local.key)) return { ok: false, reason: "no-reach", server: speakable(target.name) }
+    return { ...butlerAt(local, origin, input, "session"), notice: "no-apex-session" }
+  }
+  if (mode === "direct") {
+    if (!origin) return { ok: false, reason: "no-session" }
+    if (hasApex(target)) return { ok: true, mode: "direct", host: target.key, hostName: speakable(target.name), speakName: speakable(target.name), decider: "server", origin }
     // A server with no apex: the helper talks to the session through the app, with the settings of the local apex.
     if (!local || !hasApex(local)) return { ok: false, reason: "no-apex" }
     if (!alive(local)) return { ok: false, reason: "down", server: speakable(local.name) }
-    return { ok: true, mode: "session", host: local.key, hostName: speakable(local.name), speakName: speakable(target.name), decider: "helper", origin, notice: "no-apex-session" }
+    return { ok: true, mode: "direct", host: local.key, hostName: speakable(local.name), speakName: speakable(target.name), decider: "helper", origin, notice: "no-apex-session" }
   }
   if (!hasApex(target)) return fallToLocal(target, local, origin, input)
   return butlerAt(target, origin, input)
 }
 
-function butlerAt(host: ServerView, origin: Destination["origin"], input: TargetInput): Destination {
+function butlerAt(host: ServerView, origin: Destination["origin"], input: TargetInput, mode: "session" | "butler" = "butler"): Destination {
   // A session of another server is reached through the app; with that off the butler starts with no session of its own.
   const cross = origin !== undefined && origin.server !== host.key
   const reach = !cross || input.crossServer(host.key)
-  return { ok: true, mode: "butler", host: host.key, hostName: speakable(host.name), speakName: speakable(host.name), decider: "server", ...(origin && reach ? { origin } : {}), ...(!reach ? { notice: "no-cross" as const } : {}) }
+  return { ok: true, mode, host: host.key, hostName: speakable(host.name), speakName: speakable(host.name), decider: "server", ...(origin && reach ? { origin } : {}), ...(!reach ? { notice: "no-cross" as const } : {}) }
 }
 
 function fallToLocal(missing: ServerView, local: ServerView | undefined, origin: Destination["origin"], input: TargetInput): Target {
@@ -197,15 +212,30 @@ export function menuItems(input: { readonly route: RouteView; readonly servers: 
   return items
 }
 
-export type GreetWord = "butler" | "session" | "localButler"
-
 const spanish = (locale: string): boolean => /^es\b/i.test(locale)
+
+/**
+ * A title that can be said in the greeting, or "" when it is long, technical or could pass for something else (a path, an id, a date, a
+ * question). The same rules as `shortTitle` of core/voice/scope-speech.ts (gui/ does not import core/; test/call-scopes.test.ts compares them).
+ */
+export function shortTitle(title: string): string {
+  const flat = title.replace(/\s+/g, " ").trim().replace(/[.…]+$/, "")
+  if (flat === "" || flat.length > 40 || !/\p{L}{2}/u.test(flat)) return ""
+  if (/[\u0000-\u001f\u007f<>{}[\]()`"«»“”|\\/_#*=$~^@;?!¿¡]|\. |\w\.\w|: /.test(flat)) return ""
+  if (/^(?:new|child|untitled|nueva) (?:session|sesi[oó]n)\b/i.test(flat) || /\d{4}-\d{2}/.test(flat) || /(?=[a-f]*\d)[0-9a-f]{8,}/i.test(flat)) return ""
+  return flat
+}
 
 /** The words said a moment after the call connects. Exactly these, in the language of the interface. */
 export function greetingLine(locale: string, dest: Destination): string {
   const es = spanish(locale)
+  if (dest.mode === "session") {
+    const title = shortTitle(dest.origin?.title ?? "")
+    const where = es ? (title ? `en la sesión ${title}` : "en esta sesión") : title ? `in the session ${title}` : "in this session"
+    return es ? `Aló, mayordomo de ${dest.hostName}, ${where}, dime.` : `Hello, butler of ${dest.hostName}, ${where}, go ahead.`
+  }
   if (dest.notice === "no-apex") return es ? `Aló, mayordomo local. ${dest.speakName} no tiene apex, dime.` : `Hello, local butler. ${dest.speakName} has no apex, go ahead.`
-  if (dest.mode === "session") return es ? `Aló, sesión de ${dest.speakName}, dime.` : `Hello, session on ${dest.speakName}, go ahead.`
+  if (dest.mode === "direct") return es ? `Aló, sesión de ${dest.speakName}, dime.` : `Hello, session on ${dest.speakName}, go ahead.`
   return es ? `Aló, mayordomo de ${dest.speakName}, dime.` : `Hello, butler of ${dest.speakName}, go ahead.`
 }
 
@@ -213,7 +243,8 @@ export function greetingLine(locale: string, dest: Destination): string {
 export function callingLine(locale: string, dest: Destination): string {
   const es = spanish(locale)
   if (dest.notice === "no-apex") return es ? `Llamando al mayordomo local (${dest.speakName} no tiene apex)` : `Calling the local butler (${dest.speakName} has no apex)`
-  if (dest.mode === "session") return es ? `Llamando a la sesión de ${dest.speakName}` : `Calling the session on ${dest.speakName}`
+  if (dest.mode === "session") return es ? `Llamando al mayordomo de ${dest.hostName}, en esta sesión` : `Calling the butler of ${dest.hostName}, in this session`
+  if (dest.mode === "direct") return es ? `Llamando a la sesión de ${dest.speakName}` : `Calling the session on ${dest.speakName}`
   return es ? `Llamando al mayordomo de ${dest.speakName}` : `Calling the butler of ${dest.speakName}`
 }
 
@@ -226,6 +257,8 @@ export function refusalLine(locale: string, refusal: Refusal): string {
       return es ? "Abre primero una sesión, o elige un mayordomo en el menú." : "Open a session first, or pick a butler in the menu."
     case "no-apex":
       return es ? "Ningún servidor con apex disponible: no hay con quién hablar." : "No server with apex is available: there is nobody to talk to."
+    case "no-reach":
+      return es ? `${refusal.server} no tiene apex y el mayordomo local no llega a otros servidores (voice.call.crossServer está apagado).` : `${refusal.server} has no apex, and the local butler does not reach other servers (voice.call.crossServer is off).`
     default:
     {
       // What the window saw: without it nobody can tell why.

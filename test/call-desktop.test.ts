@@ -134,7 +134,7 @@ function world(options: { voiceUrl?: string } = {}) {
       return { data: [{ type: "user", text: sent, time: { created: 5 } }, { type: "assistant", time: { created: 6 }, content: [{ type: "text", text: "Hay tres archivos." }] }, { type: "idle", time: { created: 7 } }] }
     },
   }
-  const base = apexConfigSchema.parse({ voice: { enabled: true, call: { enabled: true, model: "p/m", mode: "session" } } })
+  const base = apexConfigSchema.parse({ voice: { enabled: true, call: { enabled: true, model: "p/m", mode: "direct" } } })
   const handlers = createCallHandlers({
     config: () => base.voice,
     daemon: { async post() { throw new Error("the daemon is not used") } },
@@ -191,7 +191,7 @@ console.log("decider server: the session of a server with apex")
   const { host, rpcs } = makeHost(w)
   let changes = 0
   const call = createDesktopCall(host, { changed: () => void changes++, handoff() {} })
-  const target = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1", directory: "/p" }, current: "local", servers: [local, bare], mode: "session", crossServer: () => true })
+  const target = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1", directory: "/p" }, current: "local", servers: [local, bare], mode: "direct", crossServer: () => true })
   const dest = target as Destination
   const greeting = greetingLine("es", dest)
   const started = await call.start({ dest, lang: "es", greeting, crossServer: true })
@@ -199,7 +199,7 @@ console.log("decider server: the session of a server with apex")
   check("the voice server got the temporary credential, not the key", headers[0] === "Bearer ek_TEMP", headers)
   check("the process was started with no credential in its arguments", cmdlines.length > 0 && cmdlines.every((c) => !c.includes("ek_TEMP") && !c.includes("REAL-KEY") && !c.includes("Bearer")), cmdlines)
   check("the program used was node, the first of the list", seen.programs[0] === "node")
-  check("the call has a destination", call.destination()?.mode === "session")
+  check("the call has a destination", call.destination()?.mode === "direct")
   check("the greeting is said with its exact words, a moment after it connects", await until(() => JSON.stringify(received).includes("Aló, sesión de Mi PC, dime.")), received.filter((m) => m.type !== "input_audio_buffer.append").map((m) => JSON.stringify(m).slice(0, 200)))
   socket!.send(JSON.stringify({ type: "response.created" }))
   socket!.send(JSON.stringify({ type: "response.done" }))
@@ -228,7 +228,7 @@ console.log("decider helper: a session of a server with no apex, through the app
   const w = world()
   const { host, requests, rpcs } = makeHost(w)
   const call = createDesktopCall(host, { changed() {}, handoff() {} })
-  const dest = chooseTarget({ route: { kind: "session", server: bare.key, sessionId: "ses_b", directory: "/b" }, current: bare.key, servers: [local, bare], mode: "session", crossServer: () => true }) as Destination
+  const dest = chooseTarget({ route: { kind: "session", server: bare.key, sessionId: "ses_b", directory: "/b" }, current: bare.key, servers: [local, bare], mode: "direct", crossServer: () => true }) as Destination
   check("the destination is the helper's own decider with the local settings", dest.decider === "helper" && dest.host === "local" && dest.notice === "no-apex-session")
   const started = await call.start({ dest, lang: "es", greeting: greetingLine("es", dest), crossServer: true })
   check("it starts", started.ok, started)
@@ -254,7 +254,7 @@ console.log("failures")
 {
   await flow()
   const w = world()
-  const dest = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1" }, current: "local", servers: [local, bare], mode: "session", crossServer: () => true }) as Destination
+  const dest = chooseTarget({ route: { kind: "session", server: "local", sessionId: "ses_1" }, current: "local", servers: [local, bare], mode: "direct", crossServer: () => true }) as Destination
   const silent = createDesktopCall(makeHost(w, { rpc: async () => undefined }).host, { changed() {}, handoff() {} })
   const r1 = await silent.start({ dest, lang: "en", crossServer: true })
   check("a server that does not answer: a clear code, nothing running", !r1.ok && r1.code === "daemon" && !silent.active(), r1)

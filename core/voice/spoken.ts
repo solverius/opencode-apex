@@ -176,8 +176,8 @@ Examples:
 /** The prompt that goes to the session: the person's request, marked as spoken, and how to write an answer that is heard. */
 export function promptOf(request: string, lang = "en", reading = "", hints: readonly string[] = [], chat: readonly string[] = []): string {
   const note = spanish(lang)
-    ? "(Tu respuesta final se oirá en una llamada: una o dos frases cortas habladas, sin markdown, listas, rutas ni código, con números y unidades como se dicen. Si hay más de tres cosas, di cuántas hay y las tres principales, y ofrece el resto.)"
-    : "(Your final answer will be heard on a call: one or two short spoken sentences, no markdown, lists, paths or code, numbers and units as people say them. With more than three things, say how many and the main three, and offer the rest.)"
+    ? "(Tu respuesta final se oirá en una llamada: una o dos frases cortas habladas, sin markdown, listas, rutas ni código, con números y unidades como se dicen. Los términos en otro idioma, con su ortografía normal (gateway, script): la voz ya los pronuncia. Si hay más de tres cosas, di cuántas hay y las tres principales, y ofrece el resto.)"
+    : "(Your final answer will be heard on a call: one or two short spoken sentences, no markdown, lists, paths or code, numbers and units as people say them. Terms of another language keep their normal spelling: the voice knows how to say them. With more than three things, say how many and the main three, and offer the rest.)"
   const vocabulary = hints.length === 0 ? "" : spanish(lang) ? `(Por el sonido, de sus propios términos: ${hints.join("; ")}. Es una pista, no un hecho.)\n` : `(By sound, from their own terms: ${hints.join("; ")}. A hint, not a fact.)\n`
   const hint =
     reading === ""

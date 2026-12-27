@@ -110,7 +110,7 @@ console.log("the server's decider, driven by the app")
       return { data: [{ type: "user", text: sent, time: { created: 5 } }, { type: "assistant", time: { created: 6 }, content: [{ type: "text", text: "Hay tres archivos." }] }, { type: "idle", time: { created: 7 } }] }
     },
   }
-  const base = apexConfigSchema.parse({ voice: { enabled: true, call: { enabled: true, model: "p/m", mode: "session" } } })
+  const base = apexConfigSchema.parse({ voice: { enabled: true, call: { enabled: true, model: "p/m", mode: "direct" } } })
   const handlers = createCallHandlers({
     config: () => base.voice,
     daemon: { async post() { throw new Error("the daemon must not be used for a call the app makes") } },
@@ -128,10 +128,10 @@ console.log("the server's decider, driven by the app")
   check("the status tells the window how to call, without the key", status.desktop === true && status.confirm === false && status.greeting === true && !("crossServer" in status) && !JSON.stringify(status).includes("REAL-KEY"))
   const started = await call("call.remote.start", { sessionID: "ses_1", directory: "/p", lang: "es", sameMachine: false })
   const helper = started.helper as { target: CallTarget; credential: string; config: { model: string }; context: { mode: string } }
-  check("start gives the helper the settings, the address and a temporary credential", started.ok === true && helper.credential === "temporary" && helper.target.authorization === "Bearer ek_TEMP" && helper.config.model === "p/m" && helper.context.mode === "session", started)
+  check("start gives the helper the settings, the address and a temporary credential", started.ok === true && helper.credential === "temporary" && helper.target.authorization === "Bearer ek_TEMP" && helper.config.model === "p/m" && helper.context.mode === "direct", started)
   check("the real key is nowhere in the reply", !JSON.stringify(started).includes("REAL-KEY"))
   check("a second start is refused while one runs", (await call("call.remote.start", { sessionID: "ses_2" })).code === "in-call")
-  // the helper reports a request: the decider of the server (mode session, no butler) prompts the session and the answer comes back as a command
+  // the helper reports a request: the decider of the server (mode direct, no butler) prompts the session and the answer comes back as a command
   const snap = { phase: "listening", muted: false, elapsedMs: 10, heard: "", said: "", model: "M" }
   await call("call.remote.sync", { state: { snapshot: snap, delegations: [{ id: "d1", request: "lista los archivos", heard: true }] } })
   let commands: HelperCommand[] = []
@@ -152,7 +152,7 @@ console.log("the server's decider, driven by the app")
   const off = createCallHandlers({ config: () => ({ ...base.voice, call: { ...base.voice.call, desktop: { enabled: false, credential: "temporary" } } }), daemon: { async post() { return null } }, session, resolve: () => ({ ok: true, target: target() }), now: () => 0, sleep: async () => {} })
   check("voice.call.desktop.enabled: false refuses, so the window uses the daemon", ((await off["call.remote.start"]!({ sessionID: "s" } as never)) as Record<string, unknown>).code === "desktop-off")
   const helperOnly = await call("call.remote.start", { pump: false, lang: "en", sameMachine: true })
-  check("pump: false gives only what a helper that decides by itself needs", helperOnly.ok === true && (helperOnly.helper as { context: { mode: string } }).context.mode === "session")
+  check("pump: false gives only what a helper that decides by itself needs", helperOnly.ok === true && (helperOnly.helper as { context: { mode: string } }).context.mode === "direct")
 }
 
 console.log("a butler of one server for a session of another")

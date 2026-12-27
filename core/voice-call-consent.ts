@@ -1,5 +1,5 @@
 /**
- * The spoken yes in the call's mode session (2.4.42): no butler, no extra model. When the session being followed waits for a permission,
+ * The spoken yes in a call without a butler (mode direct, 2.4.42): no extra model. When the session being followed waits for a permission,
  * the call asks it aloud, with what would happen and the words that answer it; the person's next words are read by code only
  * (core/voice/consent.ts). A clear yes allows it once, a clear no denies it, anything else (a doubt, a condition, another language, a
  * mangled word) asks again, and after a few tries it sends the person to the screen. The voice model's reading never counts: only

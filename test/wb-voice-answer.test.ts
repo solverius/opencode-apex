@@ -342,7 +342,7 @@ function rig(replies: Array<string | null>, over: Partial<ButlerServer> = {}, re
     review: async () => ({ ok: true, reason: "" }),
     ...over,
   }
-  const butler = createButler({ server, now: () => clock, sleep: async (ms) => void (clock += ms), redact, reading: () => reading }, { sessionID: "ses_1", directory: "/" }, "es")
+  const butler = createButler({ ...(process.env.APEX_TEST_CALL_SCOPE === "session" ? { scope: "session" as const } : {}), server, now: () => clock, sleep: async (ms) => void (clock += ms), redact, reading: () => reading }, { sessionID: "ses_1", directory: "/" }, "es")
   const say = (words: string, ask: string | null, read = true) => butler.turn(words, "", true, [], [], ask === null ? null : { ask, words, read })
   return { butler, log, prompts, asks, say, wait: (ms: number) => void (clock += ms) }
 }
@@ -439,7 +439,7 @@ console.log("the same for the orders apex holds back")
     await x.say("limpia lo viejo", null)
     check(`«${words}» releases nothing`, (await x.say(words, "h1"))?.sent.length === 0)
   }
-  const two = rig([OPEN, '{"say":"Voy.","do":[{"type":"send","text":"Borra la carpeta dist"},{"type":"send","session":"ses_2","text":"Publica la web"}]}', '{"say":"Eso borra dist. ¿Lo hago?"}'], { review })
+  const two = rig([OPEN, '{"say":"Voy.","do":[{"type":"send","text":"Borra la carpeta dist"},{"type":"send","text":"Publica la web"}]}', '{"say":"Eso borra dist. ¿Lo hago?"}'], { review })
   const first = await two.say("limpia y publica", null)
   check("two dangerous orders at once: only one waits for the yes", (two.prompts[2]!.match(/\[held\]/g) ?? []).length === 1 && /one at a time/.test(two.prompts[2]!) && first?.ask?.id === "h1", two.prompts[2])
   const out = await two.say("sí", "h1")
@@ -465,7 +465,7 @@ console.log("V11, mode butler: ordinary ones are read by apex too, and no secret
   check("with no redaction engine the butler gets no details either", !none.prompts.some((p) => p.includes("demo-") || p.includes("api.example")), none.prompts)
 }
 
-console.log("V2, V3, V8 and V9, mode session")
+console.log("V2, V3, V8 and V9, mode direct")
 {
   const log: string[] = []
   let waiting: Ask[] = [A, B]
@@ -532,7 +532,7 @@ console.log("V2, V3, V8 and V9, mode session")
 }
 
 console.log("all together: the voice server's events, the call, the plugin and OpenCode")
-async function whole(mode: "session" | "butler", replies: string[] = [], over: Partial<ButlerServer> = {}) {
+async function whole(mode: "direct" | "butler", replies: string[] = [], over: Partial<ButlerServer> = {}) {
   const clock = { now: 1_000_000 }
   const line = phone("openai-realtime", {}, clock)
   const route = createVoiceRoute({ call: line.manager })
@@ -589,7 +589,7 @@ async function whole(mode: "session" | "butler", replies: string[] = [], over: P
   return { ...line, hear, later, look: async () => void (await handlers["call.state"]!({} as never)), asks: r.asks, log: r.log, prompts, stop: async () => (await handlers["call.stop"]!({} as never), line.manager.stop()) }
 }
 {
-  const r = await whole("session")
+  const r = await whole("direct")
   r.asks.permissions = [A]
   check("the question goes out", (await r.hear(/ls -la/)) !== "", r.lines())
   r.asks.permissions = [A, B]
@@ -597,13 +597,13 @@ async function whole(mode: "session" | "butler", replies: string[] = [], over: P
   r.talk()("sí")
   await r.delegate()
   const again = await r.hear(/ls -la/)
-  check("session: a yes before the essentials were heard, with nothing in view, allows nothing", r.log.length === 0, r.log)
+  check("direct: a yes before the essentials were heard, with nothing in view, allows nothing", r.log.length === 0, r.log)
   check("the same question is said again", /ls -la.*¿Lo autorizo\?/.test(again), r.lines())
   await r.later()
   r.talk()("sí, procede")
   await r.delegate()
   await tick(60)
-  check("session: the yes heard after it allows that one alone", r.log.join() === "A:true", r.log)
+  check("direct: the yes heard after it allows that one alone", r.log.join() === "A:true", r.log)
   check("and nothing of that reached the session as a request", r.prompts.length === 1, r.prompts)
   check("then the other one is asked", (await r.hear(/git push/)) !== "", r.lines())
   await r.later()
@@ -637,7 +637,7 @@ async function whole(mode: "session" | "butler", replies: string[] = [], over: P
 
 {
   // The window is open: a permission's card is in view, so a yes over its first words counts; a held order has no card.
-  const r = await whole("session")
+  const r = await whole("direct")
   r.asks.permissions = [A]
   await r.hear(/ls -la/)
   r.advance(300)

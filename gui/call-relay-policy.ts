@@ -1,6 +1,6 @@
 /**
  * What the app does for a call on a server's behalf (2.4.42). A call asks the app for requests in two cases: the butler of a server reaches
- * sessions of another server, and the helper (mode session on a server with no apex) talks to its session. Both come from outside the window,
+ * sessions of another server, and the helper (mode direct on a server with no apex) talks to its session. Both come from outside the window,
  * so the app checks each one here before it makes it, whatever the sender says it is for. Pure.
  *
  * Allowed: listing and reading sessions, projects and models, sending a prompt, interrupting, switching model, switching to an agent the person
@@ -94,7 +94,7 @@ export function voiceUrlAllowed(url: unknown, sameMachine: boolean): boolean {
   return host !== "" && host !== "localhost" && !host.endsWith(".localhost") && !/^(127\.|0\.|0$|\[::1?\]|\[::ffff:(127|7f))/.test(host)
 }
 
-/** The helper's own decider (mode session, no apex): its one session, nothing else. */
+/** The helper's own decider (mode direct, no apex): its one session, nothing else. */
 export function helperAllowed(method: string, path: string, sessionID: string): boolean {
   if (!relayAllowed(method, path)) return false
   const parts = split(path)!

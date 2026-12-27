@@ -11,13 +11,14 @@
  *
  * Checks (one line each, non-zero exit on a failure):
  *   1. `call.status` over HTTP: voice on, the desktop way, no key or address in the reply.
- *   2. A call for a session of A (mode session): the voice server gets a TEMPORARY credential, the greeting with its exact words, a request
- *      of the voice becomes a prompt to the REAL session, and the mock model's answer is spoken. No credential in the helper's arguments.
- *   3. A call for a session of B, which has no apex: A gives the settings, the helper talks to B's real session through the app (prompt,
- *      messages, permissions list), and the answer is spoken. B's permission endpoints are never called.
+ *   2. Mode session, a session of A: the voice server gets a TEMPORARY credential, the greeting with its exact words, the butler (the mock
+ *      model) hands the request to the REAL session and its answer is spoken. An order for another session of A is refused and global offered;
+ *      the yes changes the scope in the same call and that session gets the work; the window's selector takes it back to one session.
+ *   3. Mode session, a session of B, which has no apex: A's butler reaches it through the app, and asks B only about that session.
+ *      Then mode direct on the same session: the helper talks to it with no butler (prompt, messages, permissions list).
  *   4. The shortcut: the window notes its route, `apex-call`'s method asks the app through the real event stream, the app answers, and the
  *      press is the app's (no call by the daemon). With nobody answering, the old path starts a call in the daemon (fake audio).
- *   5. A call to A's butler: a session of B is listed and gets work through the app and its answer is spoken; an automation waits for the yes and
+ *   5. Mode global, A's butler: a session of B is listed and gets work through the app and its answer is spoken; an automation waits for the yes and
  *      is then really there; the agent the person names is changed. The other server is never named by its address.
  * It kills only what it started.
  */
@@ -72,6 +73,9 @@ const freePort = () =>
     })
   })
 
+/** Another session of A, which the mock butler names although its call is about one session only. */
+let otherSession = ""
+let butlerCalls = 0
 // --- Mock model: answers every prompt with a fixed sentence ---------------------------------------------
 function startMockModel(port: number) {
   const server = Bun.serve({
@@ -88,6 +92,14 @@ function startMockModel(port: number) {
       const far = /x[0-9a-z]{4}~ses_[A-Za-z0-9]+/.exec(texts.join("\n"))?.[0]
       const butler = !texts.some((t) => t.includes("Technical note from apex"))
         ? undefined
+        : (butlerCalls++, /\[person\].*archivos hay/.test(last))
+          ? { say: "Se lo pido.", do: [{ type: "send", text: "cuántos archivos hay" }] }
+        : /\[person\].*la otra sesión/.test(last) || (/\[scope\]/.test(last) && /\[person\] sí/.test(last))
+          ? { say: "Se lo pido a la otra.", do: [{ type: "send", session: otherSession, text: "mira la otra carpeta" }] }
+        : /that is another session/.test(last)
+          ? { say: "Eso es de otra sesión." }
+        : /\[person\].*hola desde B/.test(last)
+          ? { say: "Se lo digo.", do: [{ type: "send", text: "di hola desde B" }] }
         : /\[person\].*en el otro servidor/.test(last)
           ? { say: "Voy.", do: [{ type: "send", session: far ?? "none", text: "mira la carpeta del otro servidor" }] }
           : /\[person\].*programa/.test(last)
@@ -307,51 +319,103 @@ async function main() {
     check("apex responde: llamadas encendidas, disponible, con la vía de escritorio", status && s1?.available === true && s1.desktop === true && s1.greeting === true && s1.confirm === false, s1)
     check("la respuesta no lleva la clave ni la dirección del servidor de voz", !JSON.stringify(s1).includes("REAL-VOICE-KEY") && !JSON.stringify(s1).includes(String(voicePort)), s1)
 
-    console.log("2. una sesión del servidor A, modo sesión")
+    console.log("2. modo sesión, una sesión del servidor A")
     const sesA = await newSession(A, dirA)
-    check("una sesión real en A", typeof sesA === "string" && sesA.startsWith("ses"), sesA)
-    const destA = chooseTarget({ route: { kind: "session", server: "local", sessionId: sesA, directory: dirA }, current: "local", servers, mode: "session", crossServer: () => true }) as Destination
-    const callA = createDesktopCall(host, { changed() {}, handoff() {} })
+    otherSession = await newSession(A, dirA)
+    check("dos sesiones reales en A", [sesA, otherSession].every((id) => typeof id === "string" && id.startsWith("ses")), [sesA, otherSession])
+    const inSession = async (instance: Instance, id: string, dir: string, needle: string) => JSON.stringify((await api(instance, "GET", `/api/session/${id}/message`, dir)).body).includes(needle)
+    let turn = 0
+    const voiceEvent = (e: unknown) => voiceSocket!.send(JSON.stringify(e))
+    const person = (words: string) => {
+      const n = ++turn
+      voiceEvent({ type: "input_audio_buffer.speech_started" })
+      voiceEvent({ type: "input_audio_buffer.speech_stopped" })
+      voiceEvent({ type: "input_audio_buffer.committed", item_id: `p${n}` })
+      voiceEvent({ type: "conversation.item.input_audio_transcription.completed", item_id: `p${n}`, transcript: words })
+      voiceEvent({ type: "response.created" })
+      voiceEvent({ type: "response.output_item.done", item: { type: "function_call", name: "delegate", call_id: `b${n}`, arguments: '{"request":""}' } })
+      voiceEvent({ type: "response.done", response: { status: "completed" } })
+    }
+    /** The voice says whatever it is asked to, so the queue goes on and a question counts as heard. */
+    const speakAlong = () => {
+      let spoken = 0
+      return setInterval(() => {
+      const lines = received.filter((m) => m.type === "response.create")
+      if (spoken >= lines.length) return
+      const text = String((lines[spoken++] as { response?: { instructions?: string } }).response?.instructions ?? "x")
+      voiceEvent({ type: "response.created" })
+      voiceEvent({ type: "response.output_audio_transcript.delta", item_id: `v${spoken}`, delta: text })
+      voiceEvent({ type: "response.output_audio.delta", item_id: `v${spoken}`, content_index: 0, delta: Buffer.alloc(24000).toString("base64") })
+      voiceEvent({ type: "response.done", response: { status: "completed" } })
+      }, 50)
+    }
+    const destA = chooseTarget({ route: { kind: "session", server: "local", sessionId: sesA, directory: dirA }, current: "local", servers, mode: "session", crossServer: () => true, title: "Tienda" }) as Destination
+    const callA = createDesktopCall({ ...host, viewing: () => ({ server: "local", sessionId: sesA }) }, { changed() {}, handoff() {} })
     const startedA = await callA.start({ dest: destA, lang: "es", greeting: greetingLine("es", destA), crossServer: true })
-    check("la llamada arranca", startedA.ok, startedA)
+    check("la llamada arranca, con el mayordomo del servidor", startedA.ok && destA.decider === "server" && callA.about()?.scope === "session", startedA)
     check("el servidor de voz recibió una clave TEMPORAL (la real nunca salió de A)", (await until(() => authHeaders.includes("Bearer ek_E2E_TEMP"))) && !authHeaders.includes("Bearer REAL-VOICE-KEY"), authHeaders)
     check("ninguna credencial en los argumentos del proceso del ayudante", cmdlines.every((c) => !c.includes("ek_E2E") && !c.includes("REAL-VOICE-KEY")), cmdlines)
-    check("el saludo, con sus palabras exactas", await until(() => voiceSaid("Aló, sesión de Mi PC, dime."), 8000), received.filter((m) => m.type !== "input_audio_buffer.append").map((m) => JSON.stringify(m).slice(0, 160)))
-    voiceSocket!.send(JSON.stringify({ type: "response.created" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.done" }))
-    voiceSocket!.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.completed", transcript: "cuántos archivos hay" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.created" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.output_item.done", item: { type: "function_call", name: "delegate", call_id: "c1", arguments: '{"request":"cuántos archivos hay"}' } }))
-    voiceSocket!.send(JSON.stringify({ type: "response.done" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.created" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.done" }))
-    check("la petición de la voz llegó como un mensaje a la sesión REAL y su respuesta (del modelo simulado) se dijo en la llamada", await until(() => voiceSaid("Hay tres archivos en la carpeta."), 40_000, 100), received.filter((m) => m.type !== "input_audio_buffer.append").slice(-3).map((m) => JSON.stringify(m).slice(0, 200)))
-    const messages = await api(A, "GET", `/api/session/${sesA}/message`, dirA)
-    check("en la sesión de A está la petición de la voz", JSON.stringify(messages.body).includes("cuántos archivos hay"))
+    check("el saludo, con sus palabras exactas", await until(() => voiceSaid("Aló, mayordomo de Mi PC, en la sesión Tienda, dime."), 8000), received.filter((m) => m.type !== "input_audio_buffer.append").map((m) => JSON.stringify(m).slice(0, 160)))
+    const speakerA = speakAlong()
+    await sleep(1500)
+    const callsBefore = butlerCalls
+    person("cuántos archivos hay")
+    check("la petición llegó a la sesión REAL y su respuesta (del modelo simulado) se dijo en la llamada", await until(() => voiceSaid("Hay tres archivos en la carpeta."), 40_000, 100), received.filter((m) => m.type !== "input_audio_buffer.append").slice(-3).map((m) => JSON.stringify(m).slice(0, 200)))
+    check("en la sesión de A está la petición", await inSession(A, sesA, dirA, "cuántos archivos hay"))
+    check("con una sola vuelta del mayordomo", butlerCalls - callsBefore === 1, butlerCalls - callsBefore)
+    await sleep(1000)
+    person("dile a la otra sesión que mire su carpeta")
+    check("lo de otra sesión no se hace: se dice y se ofrece pasar a global", (await until(() => voiceSaid("¿Paso a global?"), 20_000)) && !(await inSession(A, otherSession, dirA, "mira la otra carpeta")) && callA.about()?.scope === "session", callA.about())
+    await sleep(2500)
+    person("sí")
+    check("con el sí, la misma llamada pasa a global y lo hace", (await until(() => inSession(A, otherSession, dirA, "mira la otra carpeta"), 20_000, 200)) && (await until(() => callA.about()?.scope === "global", 3000)) && callA.active(), callA.about())
+    check("y lo confirma en una frase", await until(() => voiceSaid("Vale, paso a global"), 8000))
+    await sleep(1500)
+    check("el selector de la ventana la devuelve a la sesión, sin colgar", (await callA.scope("session")) && (await until(() => callA.about()?.scope === "session", 10_000)) && callA.about()?.sessionID === sesA && callA.active(), callA.about())
+    clearInterval(speakerA)
     callA.stop()
     check("colgar termina la llamada", await until(() => !callA.active(), 10_000))
 
-    console.log("3. una sesión de un servidor sin apex (B), a través de la app")
+    console.log("3. modo sesión, una sesión de un servidor sin apex (B), a través de la app")
     received.length = 0
+    // The call above went global, which lists the sessions of every server.
+    requestsToB.length = 0
     const sesB = await newSession(B, dirB)
-    const destB = chooseTarget({ route: { kind: "session", server: "bare", sessionId: sesB, directory: dirB }, current: "bare", servers, mode: "session", crossServer: () => true }) as Destination
-    check("el destino: el ayudante decide solo, la configuración viene del apex local", destB.ok && destB.decider === "helper" && destB.host === "local" && destB.notice === "no-apex-session", destB)
+    const routeB = { route: { kind: "session", server: "bare", sessionId: sesB, directory: dirB }, current: "bare", servers, crossServer: () => true }
+    const destB = chooseTarget({ ...routeB, mode: "session" }) as Destination
+    check("el destino: el mayordomo local, con esa sesión", destB.ok && destB.decider === "server" && destB.host === "local" && destB.origin?.server === "bare" && destB.notice === "no-apex-session", destB)
     const callB = createDesktopCall(host, { changed() {}, handoff() {} })
-    const startedB = await callB.start({ dest: destB, lang: "es", greeting: greetingLine("es", destB), crossServer: true })
+    const startedB = await callB.start({ dest: destB, lang: "es", crossServer: true })
     check("la llamada arranca", startedB.ok, startedB)
-    voiceSocket!.send(JSON.stringify({ type: "response.created" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.done" }))
-    voiceSocket!.send(JSON.stringify({ type: "conversation.item.input_audio_transcription.completed", transcript: "di hola desde B" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.created" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.output_item.done", item: { type: "function_call", name: "delegate", call_id: "c2", arguments: '{"request":"di hola desde B"}' } }))
-    voiceSocket!.send(JSON.stringify({ type: "response.done" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.created" }))
-    voiceSocket!.send(JSON.stringify({ type: "response.done" }))
-    check("el mensaje llegó a la sesión REAL de B y su respuesta se dijo", await until(() => voiceSaid("Hay tres archivos en la carpeta."), 40_000, 100), requestsToB.slice(-6))
-    check("a B solo se le pidió el prompt, los mensajes y la lista de permisos de esa sesión", requestsToB.length > 0 && requestsToB.every((r) => new RegExp(`^(POST /api/session/${sesB}/prompt|GET /api/session/${sesB}/(message|permission))`).test(r)), requestsToB)
-    check("la sesión de B tiene el mensaje", JSON.stringify((await api(B, "GET", `/api/session/${sesB}/message`, dirB)).body).includes("di hola desde B"))
+    const speakerB = speakAlong()
+    await sleep(1500)
+    person("di hola desde B")
+    check("el mensaje llegó a la sesión REAL de B", await until(() => inSession(B, sesB, dirB, "di hola desde B"), 30_000, 200), requestsToB.slice(-6))
+    check("y su respuesta se dijo", await until(() => voiceSaid("Hay tres archivos en la carpeta."), 30_000, 100), received.filter((m) => m.type === "response.create").slice(-3))
+    const ofB = new RegExp(`^(POST /api/session/${sesB}/prompt$|GET /api/session/${sesB}(/|\\?|$)|GET /api/(session/active|permission/request|form)(\\?|$))`)
+    check("a B solo se le preguntó por esa sesión: ni su lista de sesiones ni sus proyectos", requestsToB.length > 0 && requestsToB.every((q) => ofB.test(q)), requestsToB.filter((q) => !ofB.test(q)))
+    clearInterval(speakerB)
     callB.stop()
     await until(() => !callB.active(), 10_000)
+
+    console.log("3b. la misma sesión con voice.call.mode direct: sin mayordomo")
+    received.length = 0
+    requestsToB.length = 0
+    const destD = chooseTarget({ ...routeB, mode: "direct" }) as Destination
+    check("el destino: el ayudante decide solo, la configuración viene del apex local", destD.ok && destD.decider === "helper" && destD.host === "local", destD)
+    const callD = createDesktopCall(host, { changed() {}, handoff() {} })
+    const before = butlerCalls
+    const startedD = await callD.start({ dest: destD, lang: "es", greeting: greetingLine("es", destD), crossServer: true })
+    check("la llamada arranca y no tiene alcance que cambiar", startedD.ok && callD.about() === null, startedD)
+    const speakerD = speakAlong()
+    await sleep(500)
+    person("cuenta hasta tres")
+    check("las palabras llegaron tal cual a la sesión y su respuesta se dijo", (await until(() => voiceSaid("Hay tres archivos en la carpeta."), 40_000, 100)) && (await inSession(B, sesB, dirB, "cuenta hasta tres")), requestsToB.slice(-6))
+    check("a B solo se le pidió el prompt, los mensajes y la lista de permisos de esa sesión", requestsToB.length > 0 && requestsToB.every((q) => new RegExp(`^(POST /api/session/${sesB}/prompt|GET /api/session/${sesB}/(message|permission))`).test(q)), requestsToB)
+    check("ni una vuelta de mayordomo", butlerCalls === before, butlerCalls - before)
+    clearInterval(speakerD)
+    callD.stop()
+    await until(() => !callD.active(), 10_000)
 
     console.log("4. el atajo con la app abierta")
     const events: Array<{ type: string; data: any }> = []
@@ -409,7 +473,7 @@ async function main() {
     await api(A, "POST", "/api/rpc/apex-ui/call.stop", dirA, { input: {} })
     sse.abort()
 
-    console.log("5. el mayordomo de A, con una sesión de B y sus propias acciones")
+    console.log("5. modo global: el mayordomo de A, con una sesión de B y sus propias acciones")
     received.length = 0
     requestsToB.length = 0
     const farSession = await newSession(B, dirB)
@@ -417,29 +481,7 @@ async function main() {
     const callC = createDesktopCall(host, { changed() {}, handoff() {} })
     const startedC = await callC.start({ dest: destC, lang: "es", crossServer: true })
     check("la llamada con el mayordomo arranca", startedC.ok, startedC)
-    let turn = 0
-    const voiceEvent = (e: unknown) => voiceSocket!.send(JSON.stringify(e))
-    const person = (words: string) => {
-      const n = ++turn
-      voiceEvent({ type: "input_audio_buffer.speech_started" })
-      voiceEvent({ type: "input_audio_buffer.speech_stopped" })
-      voiceEvent({ type: "input_audio_buffer.committed", item_id: `p${n}` })
-      voiceEvent({ type: "conversation.item.input_audio_transcription.completed", item_id: `p${n}`, transcript: words })
-      voiceEvent({ type: "response.created" })
-      voiceEvent({ type: "response.output_item.done", item: { type: "function_call", name: "delegate", call_id: `b${n}`, arguments: '{"request":""}' } })
-      voiceEvent({ type: "response.done", response: { status: "completed" } })
-    }
-    /** The voice says whatever it is asked to, so the queue goes on and a question counts as heard. */
-    let spoken = 0
-    const speaker = setInterval(() => {
-      const lines = received.filter((m) => m.type === "response.create")
-      if (spoken >= lines.length) return
-      const text = String((lines[spoken++] as { response?: { instructions?: string } }).response?.instructions ?? "x")
-      voiceEvent({ type: "response.created" })
-      voiceEvent({ type: "response.output_audio_transcript.delta", item_id: `v${spoken}`, delta: text })
-      voiceEvent({ type: "response.output_audio.delta", item_id: `v${spoken}`, content_index: 0, delta: Buffer.alloc(24000).toString("base64") })
-      voiceEvent({ type: "response.done", response: { status: "completed" } })
-    }, 50)
+    const speaker = speakAlong()
     await sleep(1500)
     person("mira la carpeta en el otro servidor")
     check("el trabajo llega a la sesión REAL de B por la app", await until(async () => JSON.stringify((await api(B, "GET", `/api/session/${farSession}/message`, dirB)).body).includes("mira la carpeta del otro servidor"), 30_000, 200), requestsToB.slice(-8))

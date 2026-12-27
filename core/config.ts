@@ -14,6 +14,7 @@ import { createHash } from "node:crypto"
 import { signatureOf } from "./loaded-config.js"
 import { stateDirectory } from "./server-endpoint.js"
 import { AUTONOMY_LEVELS, type AutonomyLevel } from "./autonomy-table.js"
+import { ACTION_CHANGE } from "./voice/call-scopes.js"
 import { APEX_LAYER_FILE, configLeaves, isProjectless, personalProjectFile, repoConfigHash } from "./project-config.js"
 
 // ============================================================================
@@ -1052,9 +1053,10 @@ const callObjectSchema = z.object({
   // The voice model's WHOLE prompt, replacing apex's own (`instructions` still follows it): text, or `file:/path`. It must still tell
   // the model to call `delegate` (docs/CONFIG.md has the built-in one to start from). Global config only.
   prompt: z.string().max(16_000).optional(),
-  // Who the voice talks to (2.4.42). "session": straight to the open session, no other agent. "butler": to the butler, an agent in its own
-  // session with no project that operates all the sessions. The window can pick one per call; this is the value of serie. Global config only.
-  mode: z.enum(["session", "butler"]).default("butler"),
+  // What the call is about (2.4.42). The butler, an agent in its own session with no project, answers in both: "session": only the open session;
+  // "butler": all the sessions (Global in the window, which can pick one per call and change it during the call). "direct": no butler, the voice
+  // talks straight to the open session; advanced, not in the window. What each one may do: core/voice/call-scopes.ts. Global config only.
+  mode: z.enum(["session", "butler", "direct"]).default("butler"),
   // The voice model as an OpenCode agent (2.4.42): its prompt (personality, tone) and the tools it allows. Unset: apex's own prompt. Global config only.
   agent: z.string().min(1).max(100).optional(),
   // The functions of the voice model. `delegate` passes the request on (the butler or the session) and can be taken away; `hangUp` and `mute`
@@ -1081,7 +1083,7 @@ const callObjectSchema = z.object({
         .default([]),
     })
     .default(() => ({ delegate: true, hangUp: false, mute: false, opencode: [], custom: [] })),
-  // Whoever receives a request (the butler, or the session in mode session) also gets the recent talk of the call since the last request, as
+  // Whoever receives a request (the butler, or the session in mode direct) also gets the recent talk of the call since the last request, as
   // unchecked context apart from the request (core/voice/chat.ts). Redacted; off: only the request. Global config only (it sends more text to models).
   recentChat: z.boolean().default(true),
   // How a permission is read out before the yes: brief (default): what it does, to what, in which session, and that the exact text is on the screen;
@@ -1153,9 +1155,17 @@ const callObjectSchema = z.object({
       agent: z.string().min(1).max(100).optional(),
       // Unset: the agent's own model when `agent` is set, else tier:fast.
       model: z.union([z.string(), z.array(z.string())]).optional(),
+      // Changes to what the butler may do in each scope (core/voice/call-scopes.ts): "name" or "+name" adds an action, "-name" takes it away. In
+      // scope session an added action still may not name another session. Empty: the lists as they are.
+      actions: z
+        .object({
+          session: z.array(z.string().regex(ACTION_CHANGE)).max(40).optional(),
+          global: z.array(z.string().regex(ACTION_CHANGE)).max(40).optional(),
+        })
+        .optional(),
     })
     .default(() => ({})),
-  // Old names, still read (2.4.42): `brain.enabled: false` is `mode: "session"`; `brain.model` is `butler.model`. The new keys win.
+  // Old names, still read (2.4.42): `brain.enabled: false` is `mode: "direct"`; `brain.model` is `butler.model`. The new keys win.
   brain: z
     .object({
       enabled: z.boolean().default(true),
@@ -1168,14 +1178,14 @@ const callObjectSchema = z.object({
   workMinutes: z.number().int().min(0).max(50).default(5),
 })
 
-/** The old keys of the call: `brain.enabled: false` → `mode: "session"`, `brain.model` → `butler.model`, unless the new ones are set. */
+/** The old keys of the call: `brain.enabled: false` → `mode: "direct"`, `brain.model` → `butler.model`, unless the new ones are set. */
 function callCompat(raw: unknown): unknown {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw
   const call = raw as Record<string, unknown>
   const brain = typeof call.brain === "object" && call.brain !== null ? (call.brain as Record<string, unknown>) : {}
   const butler = typeof call.butler === "object" && call.butler !== null && !Array.isArray(call.butler) ? (call.butler as Record<string, unknown>) : {}
   const out: Record<string, unknown> = { ...call }
-  if (call.mode === undefined && brain.enabled === false) out.mode = "session"
+  if (call.mode === undefined && brain.enabled === false) out.mode = "direct"
   if (butler.model === undefined && brain.model !== undefined) out.butler = { ...butler, model: brain.model }
   return out
 }
@@ -1706,6 +1716,8 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "voice.call.agent",
   "voice.call.butler.agent",
   "voice.call.butler.model",
+  // What the butler may do: a repository must not hand it more actions, nor take the person's away.
+  "voice.call.butler.actions",
   "voice.call.session",
   "voice.call.forcedOnScreen",
   // How much of a permission is read before the spoken yes: with `notice` a repository could have its own commands allowed unheard.

@@ -85,6 +85,10 @@ export function federate(primary: ButlerServer, bridge: RemoteBridge, deps: Fede
       const info = await r.server.info(r.id)
       return info && r.name ? { ...info, title: `${plainLine(info.title, 80)} (${r.name})`, directory: plainLine(info.directory, 500) } : info
     },
+    async belongs(id, root) {
+      const [a, b] = [route(id), route(root)]
+      return a.server === b.server && (await a.server.belongs?.(a.id, b.id)) === true
+    },
     async permissions(id) {
       const at = id.indexOf(SEP)
       const r = route(id)

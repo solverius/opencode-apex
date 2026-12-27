@@ -5,6 +5,7 @@
  *   - call.start `{ sessionID, directory, lang }`: starts the call in the daemon (audio and socket live there) and a pump here.
  *   - call.state: the pump's last snapshot, `{ snapshot, active, sessionID }`. A window that stops asking for 15 s hangs the call up.
  *   - call.mute `{ muted }`, call.stop (`{ call }`: only if it is that one).
+ *   - call.scope `{ scope, sessionID? }` (2.4.42): the selector of the window during a call: only one session, or all of them. The butler says it.
  *   - call.toggle `{ lang? }` (2.4.32, the keyboard shortcut through `apex-call`, bin/apex-call.mjs): a call running → hangs it up; none →
  *     starts one for the last active session (or with none, if there is a butler), with no window: that call is not hung up for lack of
  *     polls. The silence and long-work hang-ups and the daemon's MAX_CALL_MS bound it; a backstop here covers a daemon that never does.
@@ -12,7 +13,7 @@
  *
  * Delegation: when the voice model hands work over, the request goes to the OpenCode session of the call as a user prompt
  * (the same endpoint the prompt box uses: a busy session queues it, nothing is interrupted), and the session's last
- * answer, shortened to be spoken, goes back to the call. With a butler (core/voice-call-butler.ts) the work may go to several
+ * answer, shortened to be spoken, goes back to the call. With a butler (core/voice-call-butler.ts; every mode but `direct`) the work may go to several
  * sessions at once, follow one that was already running, and go on in steps (`then`): a step's results return to the butler,
  * which sends the next one. What is said on the call is only ever a prompt to a session: permissions, tools and approvals are
  * the session's own, so nothing is bypassed. At most one call at a time.
@@ -24,6 +25,8 @@ import { serverJson, type ServerJson } from "./ui-server.js"
 import { createConsent, type Consent } from "./voice-call-consent.js"
 import { loadPersona, runVoiceTool, VOICE_TOOLS_AT_ONCE, type Persona, type PersonaPort } from "./voice-call-persona.js"
 import { modeOf, type CallMode } from "./voice/persona.js"
+import type { Scope } from "./voice/call-scopes.js"
+import { notMovedLine } from "./voice/scope-speech.js"
 import { recentChat } from "./voice/chat.js"
 import { activeSessions, createButler, soft, lastActiveSession, liveButlerServer, type AskMeta, type Butler, type Sent, type TurnResult } from "./voice-call-butler.js"
 import { callDaemonPort, type CallDaemonPort } from "./voice-call-client.js"
@@ -93,12 +96,12 @@ export interface CallRpcDeps {
   /** Where the running call is kept. OpenCode loads the plugin once per folder and the window may ask any of them. */
   readonly shared?: CallStore
   /** The butler (core/voice-call-butler.ts). Absent or null: requests go straight to the session. `onFixes`: words it says were mangled. */
-  readonly butler?: (origin: { sessionID: string; directory: string }, lang: string, hooks: { onFixes: (fixes: readonly { said: string; meant: string }[]) => void; remote?: RemoteBridge; /** The app lets this butler reach its other servers. */ crossServer?: boolean }) => Butler | null
+  readonly butler?: (origin: { sessionID: string; directory: string }, lang: string, hooks: { onFixes: (fixes: readonly { said: string; meant: string }[]) => void; remote?: RemoteBridge; /** The app lets this butler reach its other servers. */ crossServer?: boolean; /** What the call is about when it starts. */ scope: Scope; /** The session the window shows, as the butler names it. */ screen: () => string }) => Butler | null
   /** The voice as an OpenCode agent: its prompt and the tools it may run (core/voice-call-persona.ts). Absent: apex's own prompt, no OpenCode tools. */
   readonly persona?: PersonaPort
   /** The cold vocabulary of a call (core/voice-call-vocab.ts), already redacted. */
   readonly vocab?: (input: { sessionID: string; directory: string; mode: CallMode }) => Promise<string[]>
-  /** The spoken yes without a butler (mode session): by code, no model. Absent: permissions are answered on the screen. */
+  /** The spoken yes without a butler (mode direct): by code, no model. Absent: permissions are answered on the screen. */
   readonly consent?: (lang: string) => Consent | null
   /** The redaction engine, for what a voice tool returns. Undefined result: nothing is shown. */
   readonly redact?: (text: string) => string | undefined
@@ -106,7 +109,7 @@ export interface CallRpcDeps {
   readonly fetch?: typeof fetch
   /** A line for the log: a problem with the person's settings. */
   readonly log?: (line: string) => void
-  /** A call began or ended (the tool of the session mode is there only during one). */
+  /** A call began or ended (the tool of the mode direct is there only during one). */
   readonly callTool?: (active: boolean) => void
   /** Whether a butler would be made (a call may start with no session only then). Default: `butler` is given. */
   readonly butlerOn?: () => boolean
@@ -189,6 +192,14 @@ const fail = (code: string, error: string): Reply => ({ error, code })
 /** Which server process this is, and its computer: the app may list it twice, under names of its own ("sidecar" is its word for the local one). */
 const SELF = { server: createHash("sha256").update(`${hostname()}:${process.pid}`).digest("hex").slice(0, 16), host: hostname() }
 
+/** Where the call's own work goes now: the butler may have moved to another session. */
+const homeOf = (call: Running): { sessionID: string; directory: string } => call.butler?.about?.() ?? call
+/** What the window is told about the call's scope. A session of another server goes by its plain id. */
+const scopeOf = (call: Running): { scope?: Scope; sessionID: string } => {
+  const about = call.butler?.about?.()
+  return about ? { scope: about.scope, sessionID: about.sessionID.slice(about.sessionID.indexOf("~") + 1) } : { sessionID: call.sessionID }
+}
+
 export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   const store: CallStore = deps.shared ?? {}
   const book = deps.route ?? createRouteBook(deps.now)
@@ -239,7 +250,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     const answer: SpokenAnswer | null = d.answer ? { ...d.answer, read: d.answer.read || (d.answer.tag === "permission" && inView(call, d.answer.ask)) } : null
     const turn = call.butler ? await call.butler.turn(request, reading, d.heard !== false, d.hints ?? [], chat, answer).catch(() => null) : null
     if (call.stopped) return
-    // Mode session: a question about a permission is waiting for the person's words, which code reads (core/voice-call-consent.ts).
+    // No butler: a question about a permission is waiting for the person's words, which code reads (core/voice-call-consent.ts).
     if (!call.butler && call.consent) {
       const handled = await call.consent.turn(request, d.heard !== false, answer).catch(() => null)
       if (handled !== null) {
@@ -253,12 +264,13 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       return
     }
     // A call from the shortcut with no session has nowhere to send a request the butler did not take.
-    if (!turn && call.sessionID === "") {
+    const home = homeOf(call)
+    if (!turn && home.sessionID === "") {
       await tell(call, "result", id, failureSpeech(call.lang))
       return
     }
     if (!turn) {
-      const spoken = await follow(call, id, { sessionID: call.sessionID, directory: call.directory, title: "", text: request }, false, reading, d.hints, chat)
+      const spoken = await follow(call, id, { sessionID: home.sessionID, directory: home.directory, title: "", text: request }, false, reading, d.hints, chat)
       if (!call.stopped) await call.port.post("result", { id, text: spoken }, false)
       return
     }
@@ -302,7 +314,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     let left = sent.length
     return Promise.all(
       sent.map(async (work) => {
-        const named = sent.length > 1 || call.busy > 1 || work.sessionID !== call.sessionID
+        const named = sent.length > 1 || call.busy > 1 || work.sessionID !== homeOf(call).sessionID
         const spoken = await follow(call, id, work, kept)
         const line = named ? fromSession(call.lang, work.title, spoken) : spoken
         call.butler?.done(work.sessionID, spoken, !kept && !call.stopped)
@@ -401,12 +413,18 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
     }
     const id = randomUUID()
     const call: Running = { id, session: remote ? appSessionPort(deps.session, remote.bridge, () => remote.crossServer && deps.config()?.call.crossServer !== false) : deps.session, asked: new Map(), port, ...(remote ? { remote: remote.bridge } : {}), sessionID, directory, lang, headless, mode, ...(persona ? { persona } : {}), tools: 0, startedAt: deps.now(), lastSeen: deps.now(), snapshot: null, stopped: false, seenEnded: false, busy: 0, plans: 0, quietUntil: 0 }
-    // Mode session: the voice talks to the open session and no other agent exists, so no butler and no extra session.
+    const reaches = (): boolean => remote?.crossServer === true && deps.config()?.call.crossServer !== false
+    const screen = (): string => {
+      const at = remote?.bridge.screen()
+      if (!at || at.sessionID === "") return ""
+      return at.server === "" ? at.sessionID : reaches() && remote!.bridge.servers().some((s) => s.key === at.server) ? compose(at.server, at.sessionID) : ""
+    }
+    // Mode direct: the voice talks to the open session and no other agent exists, so no butler and no extra session.
     call.butler =
-      mode === "butler"
-        ? deps.butler?.({ sessionID: remote?.originServer && sessionID !== "" ? compose(remote.originServer, sessionID) : sessionID, directory }, lang, { onFixes: (fixes) => void port.post("vocab", { fixes }, false), ...(remote ? { remote: remote.bridge, crossServer: remote.crossServer } : {}) }) ?? undefined
+      mode !== "direct"
+        ? deps.butler?.({ sessionID: remote?.originServer && sessionID !== "" ? compose(remote.originServer, sessionID) : sessionID, directory }, lang, { onFixes: (fixes) => void port.post("vocab", { fixes }, false), scope: mode === "session" ? "session" : "global", screen, ...(remote ? { remote: remote.bridge, crossServer: remote.crossServer } : {}) }) ?? undefined
         : undefined
-    if (mode === "session") call.consent = deps.consent?.(lang) ?? undefined
+    if (!call.butler) call.consent = deps.consent?.(lang) ?? undefined
     store.running = call
     deps.callTool?.(true)
     void pump(call)
@@ -494,7 +512,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
 
     /**
      * A call the Desktop app makes (2.4.42). Answers what the app's helper needs to open it: the call settings, the voice server's address with a
-     * credential the policy allows, and the context (persona, terms). With `pump: false` only that (the helper decides by itself: a session of a
+     * credential the policy allows, and the context (persona, terms). With `pump: false` only that (the helper decides by itself: mode direct, a session of a
      * server that has no apex); else this server's butler or session decider runs the call through `call.remote.sync`.
      */
     "call.remote.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string; sameMachine?: boolean; pump?: boolean; servers?: RemoteServer[]; originServer?: string; crossServer?: boolean } | undefined) => {
@@ -512,7 +530,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         if (!credential.ok) return fail(credential.code, credential.error)
         const lang = typeof input?.lang === "string" && input.lang !== "" ? input.lang : "en"
         const helper = { lang, config: await callConfigOf(cfg), target: credential.target, credential: credential.kind }
-        if (!pump) return { ok: true, helper: { ...helper, context: { mode: "session" } } }
+        if (!pump) return { ok: true, helper: { ...helper, context: { mode: "direct" } } }
         const sessionID = typeof input?.sessionID === "string" ? input.sessionID : ""
         const mode = modeOf(cfg.call.mode, input?.mode)
         if (sessionID === "" && mode !== "butler") return fail("no-session", "Open a session first.")
@@ -531,7 +549,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       call.lastSeen = deps.now()
       const reply = call.remote.sync(input ?? {})
       if (call.remote.snapshot()?.phase === "ended") call.seenEnded = true
-      return { ...reply }
+      return { ...reply, ...(call.butler?.about ? { about: scopeOf(call) } : {}) }
     },
 
     "call.start": async (input: { sessionID?: string; directory?: string; lang?: string; mode?: string } | undefined) => {
@@ -566,7 +584,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         const resolved = deps.resolve(deps.config()!.call.model)
         if (!resolved.ok) return fail(resolved.code, resolved.error)
         const last = (await deps.lastSession?.().catch(() => null)) ?? null
-        if (!last && !(deps.butlerOn?.() ?? deps.butler !== undefined)) return fail("no-session", "There is no session to call from and the call has no butler (voice.call.mode is session): open a session in OpenCode first.")
+        if (!last && !(deps.butlerOn?.() ?? deps.butler !== undefined)) return fail("no-session", "There is no session to call from and the call has no butler (only voice.call.mode butler starts without one): open a session in OpenCode first.")
         const lang = typeof input?.lang === "string" && input.lang !== "" ? input.lang : "en"
         const started = await begin(last?.sessionID ?? "", last?.directory ?? "", lang, true)
         if (started.ok !== true) return started
@@ -590,12 +608,32 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
         call.lastSeen = deps.now()
         if (call.snapshot?.phase === "ended") call.seenEnded = true
       }
-      return { active: !call.stopped, snapshot: call.snapshot, sessionID: call.sessionID }
+      return { active: !call.stopped, snapshot: call.snapshot, ...scopeOf(call) }
     },
 
     "call.mute": async (input: { muted?: boolean } | undefined) => {
       const reply = await (store.running?.port ?? deps.daemon).post<{ ok?: boolean }>("mute", { muted: input?.muted === true }, false)
       return { ok: reply?.ok === true }
+    },
+
+    /**
+     * The selector of the window during a call. The change waits for the turn that is being carried out, so it is not waited for here: the butler
+     * says it aloud, and the next state carries it.
+     */
+    "call.scope": async (input: { call?: string; scope?: string; sessionID?: string; originServer?: string } | undefined) => {
+      const call = store.running
+      if (!call || call.stopped || (typeof input?.call === "string" && input.call !== call.id)) return fail("lost", "There is no such call.")
+      const scope = input?.scope
+      if (scope !== "session" && scope !== "global") return fail("failed", "scope is session or global.")
+      if (!call.butler?.move) return fail("no-butler", "This call has no butler.")
+      let sessionID = typeof input?.sessionID === "string" ? input.sessionID.slice(0, 200) : ""
+      if (sessionID !== "" && typeof input?.originServer === "string" && input.originServer !== "") {
+        // The butler refuses what it does not reach: without voice.call.crossServer that name leads nowhere.
+        sessionID = compose(input.originServer, sessionID)
+      }
+      if (scope === "session" && sessionID === "" && homeOf(call).sessionID === "") return fail("no-session", "Open a session first.")
+      void call.butler.move(scope, sessionID || undefined).then((line) => tell(call, "say", "", line ?? notMovedLine(call.lang))).catch(() => undefined)
+      return { ok: true }
     },
 
     /** `call`: only that one. A window that lets go of its own call must not hang up the next one, or another window's. */
@@ -740,7 +778,7 @@ export function callHandlers(config?: () => VoiceConfig | null | undefined, chan
         ...(remote ? { handoff: (key: string) => remote.requestHandoff(key) } : {}),
       })
       return createButler(
-        { server: { ...base, extra }, now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), onFixes: hooks.onFixes, reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) },
+        { server: { ...base, extra }, scope: hooks.scope, screen: hooks.screen, ...(settings()?.call.butler.actions ? { actions: settings()!.call.butler.actions } : {}), now: Date.now, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), onFixes: hooks.onFixes, reading: () => settings()?.call.permissionReading ?? "brief", ...(parts.redact ? { redact: parts.redact } : {}) },
         origin,
         lang,
       )

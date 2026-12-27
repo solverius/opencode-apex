@@ -165,12 +165,12 @@ console.log("in the butler: the risk gate and the actions")
     messages: async (id) => (id === "butler" ? messages : []),
     extra: { run: async (action) => (ran.push(action.type), { line: `[done] ${action.type}` }) },
   })
-  const butler = createButler({ server: s, now: () => clock, sleep: async (ms) => void (clock += ms), redact: (t) => t }, { sessionID: "ses_1", directory: "/" }, "es")
+  const butler = createButler({ ...(process.env.APEX_TEST_CALL_SCOPE === "session" ? { scope: "session" as const } : {}), server: s, now: () => clock, sleep: async (ms) => void (clock += ms), redact: (t) => t }, { sessionID: "ses_1", directory: "/" }, "es")
   const first = await butler.turn("programa una limpieza diaria", "")
   check("a risky automation is held by the gate: the extras never ran", ran.length === 0 && first !== null, { ran, say: first?.say })
   const second = await butler.turn("cambia el agente a plan", "")
   check("an ordinary extra action runs", ran.join() === "agent" && second !== null, { ran })
-  const none = createButler({ server: { ...stub("mine", log2, { open: async () => "b2", prompt: async () => true, messages: async () => [{ type: "assistant", content: [{ type: "text", text: '{"say":""}' }] }, { type: "idle" }] }) }, now: () => 0, sleep: async () => {} }, { sessionID: "s", directory: "/" }, "en")
+  const none = createButler({ ...(process.env.APEX_TEST_CALL_SCOPE === "session" ? { scope: "session" as const } : {}), server: { ...stub("mine", log2, { open: async () => "b2", prompt: async () => true, messages: async () => [{ type: "assistant", content: [{ type: "text", text: '{"say":""}' }] }, { type: "idle" }] }) }, now: () => 0, sleep: async () => {} }, { sessionID: "s", directory: "/" }, "en")
   check("without extras the actions say they are not available", none !== null)
 }
 

@@ -641,15 +641,16 @@ The call needs `voice.enabled` and `workbench.enabled` (guide: [WORKBENCH.md](WO
 | `voice.call.transcription.languages` | **Global config only.** Expected spoken languages as ISO codes, e.g. `["es", "en"]`. Unset: the language of the window. `[]`: no hint. |
 | `voice.call.turnDetection.type` | **Global config only.** `server_vad` or `semantic_vad`, passed to the server as `audio.input.turn_detection` (Realtime). Unset: the server's default. |
 | `voice.call.turnDetection.silenceMs` | **Global config only.** Silence that ends your turn, 100 to 5000, sent as `silence_duration_ms` with `server_vad`. |
-| `voice.call.mode` | **Global config only.** `butler` (default) or `session`: who the voice talks to. `session`: straight to the open session, no other agent exists in the call. `butler` (*mayordomo* in Spanish): to the butler, an agent in its own session with no project that operates all your sessions (never more than one extra agent per call). The window picks the mode for one call with the selector next to the call button; this is its default. |
+| `voice.call.mode` | **Global config only.** What the butler (*mayordomo*) looks after. `butler` (default; *Global* in the window): all your sessions. `session`: only the session on screen when you call. The window picks one for a call with the selector next to the call button, also during it. `direct` (advanced, not in the window): no butler, the voice talks straight to the open session and no other agent exists in the call. See [Session and Global](WORKBENCH.md#session-and-global). |
 | `voice.call.agent` | **Global config only.** An OpenCode agent for the voice model. Its prompt (personality, tone, instructions) is the voice's prompt and its permissions decide which OpenCode tools the voice may have (`voice.call.tools.opencode`). Apex adds nothing to that prompt except, when `delegate` is on, one line describing that function. Unset: apex's own prompt (see below). Works in both modes. |
 | `voice.call.butler.agent` | **Global config only.** An OpenCode agent for the butler: its model, prompt and tools. Unset: apex's own butler, the hidden agent `apex-call`. Apex always adds a short technical note ([the butler's note](WORKBENCH.md#the-butlers-technical-note)) and keeps the safeguards in code, which no prompt can switch off. |
 | `voice.call.butler.model` | **Global config only.** Model of the butler: `tier:<level>`, `providerID/modelID`, or a list in order. Unset: the model of `voice.call.butler.agent`, else `tier:fast`. |
+| `voice.call.butler.actions.session`, `.global` | **Global config only.** Empty by default. Changes to what the butler may do in each mode: `"name"` adds an action, `"-name"` takes it away, such as `["-automation_create"]`. In Session an added action still cannot name another session. The actions: `send`, `look`, `watch`, `stop`, `model`, `models`, `agent`, `permission`, `answer`, `confirm`, `recall`, `hang_up`, `scope`, `sessions`, `projects`, `new_session`, `automations`, `automation_create`, `automation_delete`, `handoff`. |
 | `voice.call.tools.delegate` | **Global config only.** On by default. `false` takes the `delegate` function away (OpenAI Realtime): a voice that only talks and uses its own functions. |
 | `voice.call.tools.opencode` | **Global config only.** OpenCode tools the voice may run itself, by name (empty: none). A tool is offered only when it is in this list AND `voice.call.agent` allows it outright. It runs through the `tools.run` path with that agent's permissions, never with more; whatever resolves to *ask* goes the normal way and is never approved by voice. The output is redacted and cut to 2 000 characters, a run has 20 seconds, at most three run at once, and the audio never waits for them. Realtime only. |
 | `voice.call.permissionReading` | **Global config only.** `brief` (default), `full` or `notice`: how the voice reads a permission before asking for the yes. All three say the kind of danger, and `brief` and `full` name every dangerous step and how many more there are ([the spoken yes](WORKBENCH.md#the-spoken-yes)). |
 | `voice.call.resumeAfterNoise` | On by default. A noise or a short filler cuts the voice off; if no useful words follow it goes on by itself from the cut sentence ([interruptions](WORKBENCH.md#when-the-person-interrupts)). |
-| `voice.call.recentChat` | **Global config only.** On by default. Whoever receives a request (the butler, or the session in mode session) also gets the recent talk of the call since the last request, as unchecked context in a block after the request, secrets hidden, at most 1 000 characters: [the recent talk](WORKBENCH.md#the-recent-talk-as-context). Off: only the request. |
+| `voice.call.recentChat` | **Global config only.** On by default. Whoever receives a request (the butler, or the session in mode direct) also gets the recent talk of the call since the last request, as unchecked context in a block after the request, secrets hidden, at most 1 000 characters: [the recent talk](WORKBENCH.md#the-recent-talk-as-context). Off: only the request. |
 | `voice.call.forcedOnScreen` | **Global config only.** Off by default. Permissions a guard rule forces to ask are answered by voice like any other (the call reads what will run first and needs a yes the code understands). On: those stay for the screen only, as before 2.4.42. |
 | `voice.call.desktop.enabled` | On by default. The Desktop app makes the call on your computer (microphone, speakers and voice socket in a helper it starts), whichever server it talks to: [the call from the Desktop app](WORKBENCH.md#the-call-from-the-desktop-app). Off: the apex daemon of the server makes it, as before 2.4.42. |
 | `voice.call.desktop.credential` | **Global config only.** `temporary` (default) or `any`. What of the voice server's key the app may get: `temporary` only a short-lived key the voice server mints, so a call from another machine fails when it cannot (and always works on the server's own machine); `any` the key itself. |
@@ -660,7 +661,7 @@ The call needs `voice.enabled` and `workbench.enabled` (guide: [WORKBENCH.md](WO
 | `voice.call.vocabulary.terms` | **Global config only.** Your own list of words (names, terms) the voice should hear right. See [the vocabulary](WORKBENCH.md#vocabulary-of-a-call). |
 | `voice.call.vocabulary.auto` | **Global config only.** Off by default. On: terms of the open project and sessions (found by code, no model) and the pairs the butler or the session corrects are added. The measurement did not show a clear gain, which is why it is off: [the numbers](WORKBENCH.md#vocabulary-of-a-call). |
 | `voice.call.vocabulary.sure` / `.maybe` | **Global config only.** Thresholds (0 to 1) of the by-sound match: from `sure` a heard word is handed over as a correction (*heard X, probably Y*), from `maybe` as a doubt (*heard X, maybe Y?*), below nothing. Defaults `0.87` and `0.6`, measured. The original words are always kept. |
-| `voice.call.brain.enabled` | **Global config only. Old name** (before 2.4.42). `false` is `voice.call.mode: "session"`; `true` or unset, `"butler"`. `voice.call.mode` wins when both are set. |
+| `voice.call.brain.enabled` | **Global config only. Old name** (before 2.4.42). `false` is `voice.call.mode: "direct"`; `true` or unset, `"butler"`. `voice.call.mode` wins when both are set. |
 | `voice.call.brain.model` | **Global config only. Old name** (before 2.4.42) of `voice.call.butler.model`, read while that one is unset. |
 | `voice.call.silenceSeconds` | **Global config only.** Silence after which the call asks whether you are there; the same time later it warns, and up to 15 seconds after that it hangs up. `0`: never. |
 | `voice.call.workMinutes` | **Global config only.** Minutes with work under way and nobody talking after which the call hangs up; the work goes on in the session. `0`: never. |
@@ -678,7 +679,7 @@ The voice model of a call is ears and mouth: it can do nothing but pass work on 
 - say that a request goes to `delegate` at once and without preamble, and that it must not state facts it was not given;
 - keep what is said short and free of markdown: it is heard, not read.
 
-`delegate` is offered to the model whatever the prompt or the tools say, unless you switch it off with `voice.call.tools.delegate: false`. With `voice.call.agent` set, that agent's prompt is the whole prompt and apex only adds one line describing `delegate`. In mode butler, the prompt must send *everything* the person says to `delegate`, short answers like "yes" included, because the butler decides. The built-in prompts, as a starting point (the first one is used without the butler, the second with it; the language of the window picks the Spanish version):
+`delegate` is offered to the model whatever the prompt or the tools say, unless you switch it off with `voice.call.tools.delegate: false`. With `voice.call.agent` set, that agent's prompt is the whole prompt and apex only adds one line describing `delegate`. With the butler (every mode but `direct`), the prompt must send *everything* the person says to `delegate`, short answers like "yes" included, because the butler decides. The built-in prompts, as a starting point (the first one is used without the butler, the second with it; the language of the window picks the Spanish version):
 
 ```text
 You are the voice of the person's OpenCode session, on a call. What you write is heard, nobody reads it: write the way people talk.
@@ -876,7 +877,7 @@ An **old** key repeats another one and still works while the new one is not writ
 
 | Old | Use |
 | --- | --- |
-| `voice.call.brain.enabled` | `voice.call.mode` (`false` is `"session"`) |
+| `voice.call.brain.enabled` | `voice.call.mode` (`false` is `"direct"`) |
 | `voice.call.brain.model` | `voice.call.butler.model` |
 | `extras.credentialUse.environment` (its `CREDUSE_KDBX_*` variables) | `cred.kdbx.path`, `cred.kdbx.password`, `cred.kdbx.keyFile` |
 
@@ -886,7 +887,7 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 
 <!-- all-settings:start (generated by scripts/docs-config.ts: do not edit by hand) -->
 
-310 settings. **Global** in the last column means the key counts only from your global config or your personal project file, never from a repository (see [Sensitive keys](#sensitive-keys-global-sources-only)). "unset" means no value: apex decides at run time, as the help says. Module switches show whether the module is on when you write nothing. Four keys have a second default while `swarm.safeDefaults` is on (it is, unless you turn it off): the table shows both.
+312 settings. **Global** in the last column means the key counts only from your global config or your personal project file, never from a repository (see [Sensitive keys](#sensitive-keys-global-sources-only)). "unset" means no value: apex decides at run time, as the help says. Module switches show whether the module is on when you write nothing. Four keys have a second default while `swarm.safeDefaults` is on (it is, unless you turn it off): the table shows both.
 
 ### Autonomy (one level for all) (`autonomy`)
 
@@ -1251,7 +1252,7 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 | `voice.call.voice` | unset | string | Any | Voice name the call's server takes. Empty: the server's default. |
 | `voice.call.instructions` | unset | string | Global | Added to apex's own instructions for the voice model. |
 | `voice.call.prompt` | unset | string | Global | Replaces apex's whole prompt for the voice model: text or file:/path. It must still tell the model to call delegate. |
-| `voice.call.mode` | `"butler"` | `session`, `butler` | Global | Who your voice talks to. session: straight to the open session. butler: to the butler, which operates all your sessions. Pick it per call next to the call button. |
+| `voice.call.mode` | `"butler"` | `session`, `butler`, `direct` | Global | What the butler looks after. session: only the open session. butler: all your sessions (Global in the window). direct: no butler, straight to the session (advanced). |
 | `voice.call.agent` | unset | string | Global | An OpenCode agent for the voice model: its prompt (personality, tone, instructions) and the tools it allows. Empty: apex's own voice prompt. Works in both modes. |
 | `voice.call.tools.delegate` | `true` | boolean | Global | Gives the voice model the delegate function that passes your request on. Off: a voice that only talks and uses its own tools. OpenAI Realtime only. |
 | `voice.call.tools.hangUp` | `false` | boolean | Global | Gives the voice model a hang_up function: it says goodbye and the call ends. Only for OpenAI Realtime models, not GPT-Live. |
@@ -1280,7 +1281,9 @@ The `browser` module is deprecated as a whole and still works ([BROWSER.md](BROW
 | `voice.call.source` | unset | string | Global | A PulseAudio or PipeWire source name. Empty: the default microphone, with echo cancellation. A name set here is used as is, without apex's echo cancellation. |
 | `voice.call.butler.agent` | unset | string | Global | An OpenCode agent for the butler: model, prompt, tools. Empty: apex's own. Apex adds a technical note and keeps the safeguards in code. |
 | `voice.call.butler.model` | `"tier:fast"` | union | Global | Model of the butler: tier:fast (a quick, cheap model apex picks), a providerID/modelID, or a list tried in order. Empty: the agent's own model, else tier:fast. |
-| `voice.call.brain.enabled` | `true` | boolean | Global | Old name (before 2.4.42). false is the same as Call mode: session; true or unset, the butler. Call mode wins when both are set. |
+| `voice.call.butler.actions.session` | unset | array | Global | Changes to what the butler may do in a Session call: name adds an action, -name takes it away. It never reaches another session. Empty: apex's list. |
+| `voice.call.butler.actions.global` | unset | array | Global | Changes to what the butler may do in a Global call: -name takes an action away, such as -automation_create. Empty: all of them. |
+| `voice.call.brain.enabled` | `true` | boolean | Global | Old name (before 2.4.42). false is the same as Call mode: direct; true or unset, the butler. Call mode wins when both are set. |
 | `voice.call.brain.model` | `"tier:fast"` | union | Global | Old name (before 2.4.42) of Butler model, still read when that one is empty. |
 | `voice.call.silenceSeconds` | `30` | 0…1800 | Global | Seconds of silence, with no work under way, before the call asks if you are there. If you stay quiet it warns you and then hangs up. 0: never. |
 | `voice.call.workMinutes` | `5` | 0…50 | Global | Minutes with work under way and nobody talking before the call hangs up. The work goes on. 0: never. |

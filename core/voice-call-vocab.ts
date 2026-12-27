@@ -112,7 +112,7 @@ export function coldVocabulary(input: VocabInput): string[] {
 // ---------------------------------------------------------------------------
 
 /** The cold vocabulary of a call from the live OpenCode server: the session on screen and its project, and in mode butler the recent projects and sessions. */
-export function liveVocabulary(redact: (text: string) => string | undefined): (input: { sessionID: string; directory: string; mode: "session" | "butler" }) => Promise<string[]> {
+export function liveVocabulary(redact: (text: string) => string | undefined): (input: { sessionID: string; directory: string; mode: "session" | "butler" | "direct" }) => Promise<string[]> {
   return async ({ sessionID, directory, mode }) => {
     const json = serverJson(directory || helpersDirectory())
     const body = async (route: string): Promise<unknown> => {
