@@ -107,6 +107,8 @@ const say = personSay(EN, ES)
 export function effectHandlers(
   handlers: Record<string, (input: any) => Promise<Record<string, unknown>>>,
   log: (line: string) => void = (line) => console.warn(line),
+  // Only windows and terminals call these: what they answer is for a person (core/language.ts).
+  speak: <T>(body: () => T) => T = (body) => body(),
 ): Record<string, (input: any) => Effect.Effect<Record<string, unknown>>> {
   return Object.fromEntries(
     Object.entries(handlers).map(([method, handler]) => [
@@ -114,7 +116,7 @@ export function effectHandlers(
       (input: any) =>
         Effect.promise(() =>
           Promise.resolve()
-            .then(() => handler(input))
+            .then(() => speak(() => handler(input)))
             .catch((error: unknown) => {
               log(`[apex.ui] ${method} failed (${error instanceof Error ? error.name : typeof error})`)
               return { error: "settings call failed", message: "settings call failed", code: "internal" } as Record<string, unknown>
@@ -736,9 +738,10 @@ export function register(
     )
     // The tool of the voice call in mode session (core/voice-call-heard-tool.ts): there only while a call runs.
     const heardReload = yield* registerHeardTool(ctx, { active: () => runningCall()?.mode === "session" && runningCall()?.stopped === false, learn: learnFix })
+    const toPerson = <T>(body: () => T): T => speaking(ctx, undefined, body)
     const apexUi = yield* ctx.rpc.register(UI_RPC_DEFINITION as never, {
-      ...effectHandlers(settingsRpc.handlers),
-      ...effectHandlers(shellLive.handlers),
+      ...effectHandlers(settingsRpc.handlers, undefined, toPerson),
+      ...effectHandlers(shellLive.handlers, undefined, toPerson),
       // Workbench methods (core/workbench-rpc.ts): stubs answer not-implemented until their lanes land; plan.gantt is real.
       ...effectHandlers(
         workbenchHandlers(
@@ -765,6 +768,8 @@ export function register(
           },
           workbench.enabled,
         ),
+        undefined,
+        toPerson,
       ),
       "plan.get": (input: { sessionID?: string }) =>
         Effect.promise(async () => {

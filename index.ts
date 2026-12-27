@@ -62,7 +62,7 @@ import { mergeGuardAgents } from "./core/guard.js"
 import { learnBlockers } from "./core/learn-librarian.js"
 import { register as registerBrowser, createDefaultBrowserConfig, type BrowserConfigShape } from "./browser.js"
 import { registerCentralRpc } from "./core/rpc.js"
-import { registerLanguage } from "./core/language.js"
+import { registerLanguage, speaking } from "./core/language.js"
 import { registerProjectTrust } from "./core/project-trust.js"
 import { rememberLoaded } from "./core/loaded-config.js"
 import { registerConfigCommands } from "./core/config-commands.js"
@@ -313,6 +313,7 @@ export default Plugin.define({
       // puerto de proxy (daemon). Sin UI conectada, o con modules.ui apagado, las peticiones se cancelan.
       // Canal móvil (cred.mobile): formularios nativos y páginas de un solo uso del daemon (docs/CRED.md).
       const credUi = createCredUi({
+        speak: (sessionID, body) => speaking(ctx, sessionID, body),
         mobile: moduleConfigs.cred.mobile,
         pages: credPagesPort({ version: VERSION, paths: daemonPaths() }),
       })

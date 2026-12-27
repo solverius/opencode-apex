@@ -17,6 +17,8 @@ export const EN = {
   "apex-plan-approve": "Approve the plan's pending steps in a form (uncheck any you do not want)",
   "apex-swarm": "Show swarm figures, or what each agent may do [permissions | baseline <member> | canary <models…>]",
   "apex-tour": "Take a tour of apex: what it did for you, live demos, what is new [redact]",
+  "browser-target":
+    "Choose the browser that serves browser.*: external (CDP), in-app (desktop app), or auto [external|in-app|auto] [port, ws:// address or profile folder]",
   "learn-approve": "Approve a learning proposal [<id>|all] (/learn-pending lists them)",
   "learn-consolidate": "Tidy apex memory now (uses a model only when there is something to tidy)",
   "learn-pending": "Approve queued learning proposals in a form",
@@ -46,6 +48,8 @@ export const ES: Record<CommandName, string> = {
   "apex-plan-approve": "Aprueba en un formulario los pasos pendientes del plan (desmarca los que no quieras)",
   "apex-swarm": "Muestra las cifras del enjambre o lo que puede hacer cada agente [permissions | baseline <miembro> | canary <modelos…>]",
   "apex-tour": "Recorre apex: lo que ha hecho por ti, demostraciones en vivo y novedades [redact]",
+  "browser-target":
+    "Elige el navegador de browser.*: external (CDP), in-app (la aplicación de escritorio) o auto [external|in-app|auto] [puerto, dirección ws:// o carpeta de perfil]",
   "learn-approve": "Aprueba una propuesta de aprendizaje [<id>|all] (/learn-pending las lista)",
   "learn-consolidate": "Ordena ahora la memoria de apex (usa un modelo solo si hay algo que ordenar)",
   "learn-pending": "Aprueba en un formulario las propuestas de aprendizaje en espera",

@@ -14,7 +14,7 @@ import { windowInstance } from "./presence"
 type WindowCtx = Parameters<Parameters<typeof plugin.defineWindow>[0]>[0]
 
 /** Not `apex-ui`: that one needs `modules.ui`, and commands exist without it. */
-const RPC_ID = "apex"
+const APEX_RPC = "apex"
 const REPORT_EVERY_SECONDS = 60
 
 const listeners: (() => void)[] = []
@@ -39,7 +39,7 @@ export function attachLanguage(ctx: WindowCtx): void {
       activeAt,
     }
     try {
-      void Server.RpcAsync(RPC_ID, "ui.language", input, { directory: route.directory })
+      void Server.RpcAsync(APEX_RPC, "ui.language", input, { directory: route.directory })
         .then((reply: unknown) => {
           const answer = reply as { status?: string; language?: string } | null | undefined
           // An older apex or a failed call says nothing about it: what was fixed stays.

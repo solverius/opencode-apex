@@ -132,8 +132,8 @@ console.log("config and docs (2.4.31)")
   const call = apexConfigSchema.parse({}).voice.call
   check("a 2.4.28 config keeps its defaults: no prompt, no tools, transcription on", call.prompt === undefined && !call.tools.hangUp && !call.tools.mute && call.tools.custom.length === 0 && call.transcription.enabled && call.transcription.model === "gpt-transcribe" && call.turnDetection.type === undefined)
   check("custom tools need a safe name", !apexConfigSchema.safeParse({ voice: { call: { tools: { custom: [{ name: "a b", description: "x" }] } } } }).success && apexConfigSchema.safeParse({ voice: { call: { tools: { custom: [{ name: "lights", description: "x", parameters: { type: "object" } }] } } } }).success)
-  const keys = ["prompt", "tools.hangUp", "tools.mute", "tools.custom", "transcription.model", "transcription.enabled", "transcription.languages", "turnDetection.type", "turnDetection.silenceMs"]
-  check("the keys that change what is sent or what the call may do are global-config only", keys.every((k) => isSensitiveConfigPath(`voice.call.${k}`)) && !isSensitiveConfigPath("voice.call.instructions"), keys.filter((k) => !isSensitiveConfigPath(`voice.call.${k}`)))
+  const keys = ["prompt", "tools.hangUp", "tools.mute", "tools.custom", "transcription.model", "transcription.enabled", "transcription.languages", "turnDetection.type", "turnDetection.silenceMs", "instructions", "silenceSeconds", "workMinutes"]
+  check("the keys that change what is sent or what the call may do are global-config only", keys.every((k) => isSensitiveConfigPath(`voice.call.${k}`)), keys.filter((k) => !isSensitiveConfigPath(`voice.call.${k}`)))
   const docs = readFileSync(new URL("../docs/CONFIG.md", import.meta.url), "utf8")
   check("the docs carry the built-in prompts to start from, word for word", docs.includes(callInstructions("en")) && docs.includes(mouthInstructions("en")))
 }

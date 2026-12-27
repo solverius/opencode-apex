@@ -38,7 +38,7 @@ import {
   sendWebhookDemo,
   tourDemoDir,
 } from "./core/tour-demo.js"
-import { commandText } from "./core/language.js"
+import { commandText, languageOf } from "./core/language.js"
 
 export interface TourConfig {
   /** Aviso tras instalar o actualizar (`tour.notice`). */
@@ -302,7 +302,7 @@ export function register(
             // Convención de apex: respuesta de comando por sintético, aquí reanudando para que el tour arranque.
             yield* ctx.session.synthetic({
               sessionID: sessionID as never,
-              text: tourScript({ mode, step, version: deps.version }),
+              text: tourScript({ mode, step, version: deps.version, language: languageOf(ctx, sessionID) }),
               resume: true,
             } as never)
           }).pipe(
