@@ -22,8 +22,11 @@ bunPlugin({
     build.module("@opencode/plugin", () => ({ exports: { default: { defineWindow: (f: unknown) => f } }, loader: "object" }))
   },
 })
-const { attachCall } = await import("../gui/call")
-const { createCallBridge } = await import("../gui/call-bridge")
+// Variable specifiers: the window half imports host modules the compiler of the server code does not know.
+const callModule = "../gui/call"
+const bridgeModule = "../gui/call-bridge"
+const { attachCall } = (await import(callModule)) as { attachCall: unknown }
+const { createCallBridge } = (await import(bridgeModule)) as { createCallBridge: () => { callIcon: (s: string, d: string) => unknown; callMode: (s: string) => unknown } }
 
 let passed = 0
 let failed = 0
@@ -108,7 +111,7 @@ function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; 
     },
   }
   const bridge = createCallBridge()
-  ;(attachCall as unknown as (c: unknown, b: unknown) => void)(ctx, bridge)
+  ;(attachCall as (c: unknown, b: unknown) => void)(ctx, bridge)
   const draw = (props: Record<string, unknown> = { sessionId: route.sessionId ?? "" }) => slots.filter((s) => s.id === "call").map((s) => s.render({ Memo: (_k: string, _v: string, f: () => unknown) => f() }, props))
   return {
     bridge,
