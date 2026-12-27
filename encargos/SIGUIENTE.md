@@ -1,8 +1,8 @@
-# Encargo: corregir los hallazgos de la revisión, parte «memoria»
+# Encargo: corregir los hallazgos de la revisión, parte «puente, flags, CI y textos»
 
-Rama: `nube/arreglos-memoria`, desde `origin/feat/2.4.42`. El informe con cada fallo, su repro y un arreglo propuesto está en `git show origin/nube/revision:INFORME.md`.
+Rama: `nube/arreglos-puente`, desde `origin/feat/2.4.42`. El informe con cada fallo, su repro y un arreglo propuesto está en `git show origin/nube/revision:INFORME.md`.
 
-Tu parte: **M1 a M12**. Otros dos trabajos corrigen el resto a la vez: no toques archivos de sus partes salvo que sea imprescindible, y dilo en el informe.
+Tu parte: **C1, P1 a P10, F1 a F5 y R1 a R5**. Otros dos trabajos corrigen el resto a la vez: no toques archivos de sus partes salvo que sea imprescindible, y dilo en el informe.
 
 - Para cada uno: primero una prueba que falle con la repro, después el arreglo, después la prueba en verde. La propuesta del informe es orientativa: si hay algo mejor, hazlo y explica por qué.
 - Comprueba que el hallazgo es real. Si no lo es, no cambies nada y demuéstralo en el informe.
@@ -11,7 +11,7 @@ Tu parte: **M1 a M12**. Otros dos trabajos corrigen el resto a la vez: no toques
 - Al final, todas las comprobaciones y pruebas de COMUN.md, más `npm run typecheck:host`.
 
 Reglas de este bloque:
-- Lo primero son M3 y M4: ninguna parte de una clave privada puede salir del equipo. Ante la duda, se retiene el archivo entero y se avisa. Usa claves inventadas en las pruebas, generadas al vuelo, nunca escritas en el repo.
-- En la mudanza, perder o resucitar un dato es peor que parar: si no se puede decidir, no se cambia el puntero y se dice.
+- P1 es lo más importante: un callback no se pierde nunca; que llegue dos veces es aceptable si se documenta.
+- Repite entera `scripts/bridge-e2e.ts` con un OpenCode real aislado y añade el orden de reconexión de P1.
 
 En INFORME.md, una tabla: hallazgo, arreglado o no, prueba que lo cubre, y lo que quede pendiente.
