@@ -724,6 +724,15 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
           } else if (wanted && wanted.how !== "mentioned") {
             const seen = deps.screen?.() ?? ""
             const same = wanted.to === scope && (scope === "global" || seen === "" || (await mine(seen)))
+            if (scope === "session" && !same && wanted.to === "session") {
+              // "Stay in this session" with another one on the screen: which one is "this" is for them to say.
+              const info = await server.info(seen).catch(() => null)
+              if (info) {
+                offerNow = { to: "follow", sessionID: seen, title: info.title }
+                followAsked = seen
+                return ending("")
+              }
+            }
             const line = same ? "" : await moveTo(wanted.to)
             if (line === null) return ending(notMovedLine(lang))
             if (wanted.how === "only") return ending(same ? alreadyLine(lang, scope) : line)

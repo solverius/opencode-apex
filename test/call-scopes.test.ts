@@ -270,6 +270,9 @@ console.log("the person looks at another session")
   const out = await r.butler.turn("cómo va", "")
   check("another one: answered about its own, and asked once whether to go on there", out?.say === "Va bien. ¿Seguimos con Pagos?" && r.butler.about!().sessionID === "ses_1", out)
   check("not again for the same change", (await r.butler.turn("y ahora", ""))?.say === "Va bien.")
+  const stay = await r.butler.turn("quédate en esta sesión", "")
+  check("«quédate en esta sesión» with another one on the screen: it asks which, it does not jump", stay?.say === "¿Seguimos con Pagos?" && r.butler.about!().sessionID === "ses_1", stay)
+  check("the no keeps the one of the call", (await r.butler.turn("no", ""))?.say === "Vale, sigo como estaba." && r.butler.about!().sessionID === "ses_1")
   screen = "ses_1"
   await r.butler.turn("vale, cuéntame", "")
   screen = "ses_2"
