@@ -90,7 +90,7 @@ console.log("old names")
 {
   warnings.length = 0
   const old = await load({ voice: { call: { brain: { enabled: false, model: "acme/old" } } } })
-  check("they still work, with no notice", old.voice.call.mode === "session" && old.voice.call.butler.model === "acme/old" && warnings.length === 0, warnings)
+  check("they still work, with no notice", old.voice.call.mode === "direct" && old.voice.call.butler.model === "acme/old" && warnings.length === 0, warnings)
   const both = await load({ voice: { call: { brain: { enabled: false, model: "acme/old" }, mode: "butler", butler: { model: "acme/new" } } } })
   check("the new key wins", both.voice.call.mode === "butler" && both.voice.call.butler.model === "acme/new")
 }

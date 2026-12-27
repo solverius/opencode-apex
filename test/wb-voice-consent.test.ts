@@ -1,7 +1,7 @@
 /**
  * 2.4.42: the spoken yes. Only the person's own transcribed words count, read by code in es, en, pt, fr, de, it and ru; a doubt or a
  * condition is never a yes; what the code cannot tell (another language) may be judged by the butler only for an ordinary permission
- * asked just before; in mode session the same rules apply with no model at all. Invented data only.
+ * asked just before; in mode direct the same rules apply with no model at all. Invented data only.
  * Run: bun test/wb-voice-consent.test.ts
  */
 import { ASK_TTL_MS, createButler, liveButlerServer, type Ask, type ButlerServer } from "../core/voice-call-butler.js"
@@ -104,7 +104,7 @@ function rig(replies: Array<string | null>) {
     remove: async () => undefined,
     review: async () => ({ ok: true, reason: "" }),
   }
-  const butler = createButler({ server, now: () => clock, sleep: async (ms) => void (clock += ms), redact: (t) => t }, { sessionID: "ses_1", directory: "/" }, "es")
+  const butler = createButler({ ...(process.env.APEX_TEST_CALL_SCOPE === "session" ? { scope: "session" as const } : {}), server, now: () => clock, sleep: async (ms) => void (clock += ms), redact: (t) => t }, { sessionID: "ses_1", directory: "/" }, "es")
   return { butler, log, asks, prompts, wait: (ms: number) => void (clock += ms) }
 }
 const OPEN = '{"say":""}'
@@ -128,7 +128,7 @@ check("but not for a risky one: it asks again", (await permission("shell: rm -rf
 check("and not when the question was read out two turns before", (await permission("shell: ls -la", "tak, zrób to", '{"say":""}')).length === 0)
 check("a risky one needs a yes the code understands", (await permission("shell: rm -rf dist", "sí, procede")).join() === "allow:ses_1:p1:true")
 
-console.log("mode session: the same rules by code, no model")
+console.log("mode direct: the same rules by code, no model")
 {
   const log: string[] = []
   const permissions: Ask[] = [{ id: "p1", sessionID: "ses_1", line: "shell: ls -la" }]
@@ -241,7 +241,7 @@ console.log("any permission by voice: what is read out, forced ones, the last on
   let clock = 0
   const slow = createConsent({ permissions: async () => [{ id: "p8", sessionID: "ses_1", line: "shell: rm -rf dist", forced: true }], allow: async (_s, id, allow) => (log.push(`${id}:${allow}`), true) }, "es", { redact: (t) => t, now: () => clock })
   const q = (await slow.asks("ses_1")) ?? ""
-  check("mode session reads a forced and delicate permission with what runs", /rm -rf dist/.test(q) && slow.canAnswer("ses_1"), q)
+  check("mode direct reads a forced and delicate permission with what runs", /rm -rf dist/.test(q) && slow.canAnswer("ses_1"), q)
   clock += 61_000
   check("and a yes after a minute asks again, allowing nothing", /rm -rf dist/.test((await slow.turn("sí, procede", true)) ?? "") && log.length === 0)
   check("then a yes in time allows it", /autorizado/.test((await slow.turn("sí, procede", true)) ?? "") && log.join() === "p8:true")
@@ -308,7 +308,7 @@ console.log("reading a permission: the essentials first, the exact text on the s
   const c = createConsent(server, "es", { redact: (t) => t })
   await c.asks("ses_1")
   const noise = (await c.turn("¿eh? qué decías", true)) ?? ""
-  check("mode session: words that are no answer get only the essentials and the question, never the whole again", /sudo apt install/.test(noise) && !/texto exacto/.test(noise) && /¿Lo autorizo\?/.test(noise), noise)
+  check("mode direct: words that are no answer get only the essentials and the question, never the whole again", /sudo apt install/.test(noise) && !/texto exacto/.test(noise) && /¿Lo autorizo\?/.test(noise), noise)
   const brief = createConsent(server, "es", { redact: (t) => t, reading: () => "notice" })
   check("the reading level is the setting's", /permiso en la pantalla/i.test((await brief.asks("ses_1")) ?? ""))
 }

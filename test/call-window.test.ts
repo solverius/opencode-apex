@@ -74,7 +74,7 @@ function working(helper: { written: string[]; emit: (event: Record<string, unkno
 }
 
 interface FakeServer { key: string; name: string; state: string; isLocal: boolean; apex: boolean; url?: string; current?: boolean; id?: string; host?: string }
-function world(over: { hidden?: string[]; noCurrent?: boolean; servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; greeting?: boolean; remote?: Record<string, unknown>; state?: () => Record<string, unknown>; files?: Map<string, string>; helper?: { written: string[]; emit: (event: Record<string, unknown>) => void }; writeOk?: boolean; crossServer?: Record<string, boolean>; locale?: string; current?: string } = {}) {
+function world(over: { hidden?: string[]; noCurrent?: boolean; servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; greeting?: boolean; remote?: Record<string, unknown>; state?: () => Record<string, unknown>; files?: Map<string, string>; helper?: { written: string[]; emit: (event: Record<string, unknown>) => void }; writeOk?: boolean; crossServer?: Record<string, boolean>; locale?: string; current?: string; mode?: string; sync?: () => Record<string, unknown> } = {}) {
   const servers: FakeServer[] = over.servers ?? [
     { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true },
     { key: "http://workshop:4096", name: "workshop", state: "ready", isLocal: false, apex: true },
@@ -97,8 +97,9 @@ function world(over: { hidden?: string[]; noCurrent?: boolean; servers?: FakeSer
       const key = options?.server ?? current
       const s = servers.find((x) => x.key === key) ?? (over.hidden?.includes(key ?? "") ? { apex: true } : undefined)
       if (!s || !s.apex) return { ok: false, status: 404, text: "" }
-      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", ...(s && "id" in s && s.id ? { server: s.id } : {}), ...(s && "host" in s && s.host ? { host: s.host } : {}), desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, ...(over.crossServer?.[key ?? ""] !== undefined ? { crossServer: over.crossServer[key ?? ""] } : {}) } } }
+      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: over.mode ?? "butler", ...(s && "id" in s && s.id ? { server: s.id } : {}), ...(s && "host" in s && s.host ? { host: s.host } : {}), desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, ...(over.crossServer?.[key ?? ""] !== undefined ? { crossServer: over.crossServer[key ?? ""] } : {}) } } }
       if (method === "call.remote.start") return { ok: true, status: 200, text: "", json: { output: over.remote ?? { error: "stop here", code: "off" } } }
+      if (method === "call.remote.sync" && over.sync) return { ok: true, status: 200, text: "", json: { output: over.sync() } }
       if (method === "call.state" && over.state) return { ok: true, status: 200, text: "", json: { output: over.state() } }
       return { ok: true, status: 200, text: "", json: { output: { ok: true } } }
     },
@@ -316,6 +317,45 @@ console.log("presses")
   w.rpcs.length = 0
   press()
   check("a call picked up after one of its own is hung up on the server, not on a helper that is gone", await until(() => w.rpcs.some((r) => r.method === "call.stop")), w.rpcs.map((r) => r.method))
+}
+
+console.log("the selector Session | Global")
+{
+  const chooser = (w: ReturnType<typeof world>, sid = "ses_1") => w.bridge.callMode(sid) as Node | null
+  const labels = (n: Node | null) => ((n?.props.items ?? []) as Array<{ label: string }>).map((i) => i.label).join()
+  const helper = { written: [] as string[], emit: (_event: Record<string, unknown>) => {} }
+  let about: Record<string, unknown> = { scope: "session", sessionID: "ses_1" }
+  const w = world({ remote: HELPER, helper, sync: () => ({ active: true, commands: [], relays: [], about }) })
+  await until(() => w.icon() !== null)
+  check("before a call: Sesión and Global, on the setting", labels(chooser(w)) === "Sesión,Global" && chooser(w)!.props.value === "butler", chooser(w))
+  ;(chooser(w)!.props.onChange as (e: unknown) => void)({ value: "session" })
+  presser(w)()
+  await until(() => w.started.length > 0)
+  check("the picked one is the mode of the call, and the greeting names the session", (w.rpcs.find((r) => r.method === "call.remote.start")!.input as { mode: string }).mode === "session" && w.started[0]!.stdin.includes("en la sesión Fix login, dime"), w.started[0]?.stdin.slice(-200))
+  await wait(80)
+  helper.emit({ ev: "state", snapshot: LISTENING, delegations: [] })
+  await until(() => chooser(w) !== null)
+  check("during the call it stays there and shows what the butler looks after", labels(chooser(w)) === "Sesión,Global" && chooser(w)!.props.value === "session", chooser(w))
+  ;(chooser(w)!.props.onChange as (e: unknown) => void)({ value: "butler" })
+  const asked = () => w.rpcs.filter((r) => r.method === "call.scope").at(-1)
+  await until(() => asked() !== undefined)
+  check("picking the other one asks the call's server, for that call", asked()!.server === "http://workshop:4096" && (asked()!.input as { call: string; scope: string }).call === "c1" && (asked()!.input as { scope: string }).scope === "global" && chooser(w)!.props.value === "butler", asked())
+  about = { scope: "global", sessionID: "ses_1" }
+  await wait(400)
+  w.setRoute({ kind: "session", server: "http://workshop:4096", sessionId: "ses_2", directory: "/w" })
+  check("on another session it is there too", chooser(w, "ses_2")?.props.value === "butler")
+  ;(chooser(w, "ses_2")!.props.onChange as (e: unknown) => void)({ value: "session" })
+  await until(() => (asked()!.input as { scope: string }).scope === "session")
+  check("back to Session: the one on the screen now", (asked()!.input as { sessionID?: string }).sessionID === "ses_2", asked())
+  about = { scope: "session", sessionID: "ses_2" }
+  check("and the drawer of the call goes with it", await until(() => textOf(w.draw({ sessionId: "ses_2" })).includes("Escuchando")), textOf(w.draw({ sessionId: "ses_2" })))
+  presser(w)()
+  const direct = world({ mode: "direct" })
+  await until(() => direct.icon() !== null)
+  check("with direct in the settings there is no selector to undo it", chooser(direct) === null)
+  presser(direct)()
+  await until(() => direct.rpcs.some((r) => r.method === "call.remote.start"))
+  check("and the button calls the session, with no butler", (direct.rpcs.find((r) => r.method === "call.remote.start")!.input as { mode: string }).mode === "direct")
 }
 
 console.log("other servers, when this computer says no")

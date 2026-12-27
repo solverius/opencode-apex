@@ -25,7 +25,7 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 type Out = Record<string, any>
 const snap = { phase: "listening", muted: false, elapsedMs: 1, heard: "", said: "", model: "M" }
 
-function world(mode: "session" | "butler" = "session", butler?: (remote: RemoteBridge | undefined) => Butler, shared?: CallStore) {
+function world(mode: "direct" | "butler" = "direct", butler?: (remote: RemoteBridge | undefined) => Butler, shared?: CallStore) {
   const clock = { now: 1000 }
   const prompts: Array<{ id: string; text: string }> = []
   const session: SessionPort = { prompt: async (id, _d, text) => (prompts.push({ id, text }), true), messages: async () => ({ data: [] }) }
@@ -158,7 +158,7 @@ async function butlerWith(replies: string[], review: ButlerServer["review"]) {
     review: async (s: string, order: { kind: string; text: string; risks: readonly string[] }) => (reviewed.push(order.text), review!(s, order)),
     extra: { run: async (action: { type: string }) => (ran.push(action.type), { line: `[done] ${action.type}` }) },
   } as unknown as ButlerServer
-  return { butler: createButler({ server, now: () => clock, sleep: async (ms) => void (clock += ms), redact: (t) => t }, { sessionID: "ses_1", directory: "/" }, "es"), ran, reviewed }
+  return { butler: createButler({ ...(process.env.APEX_TEST_CALL_SCOPE === "session" ? { scope: "session" as const, actions: { session: ["+automation_create"] } } : {}), server, now: () => clock, sleep: async (ms) => void (clock += ms), redact: (t) => t }, { sessionID: "ses_1", directory: "/" }, "es"), ran, reviewed }
 }
 {
   const MAKE = '{"say":"Hecho.","do":[{"type":"automation_create","name":"resumen","when":{"every":"1 minute"},"prompt":"resume lo que hay"}]}'
