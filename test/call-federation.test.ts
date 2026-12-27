@@ -123,8 +123,9 @@ console.log("extras")
     servers: () => [{ key: "k1", name: "Predator" }, { key: "k2", name: "Pórtico" }, { key: "k3", name: "Portal" }],
     handoff: (k) => void handoffs.push(k),
   })
-  const run = (action: Parameters<typeof extras.run>[0]) => extras.run(action, { origin: "ses_1" })
+  const run = (action: Parameters<typeof extras.run>[0], words = "cambia el agente a plan por favor") => extras.run(action, { origin: "ses_1", words })
   check("agent switch: the session's own endpoint", (await run({ type: "agent", agent: "plan" })).line.startsWith("[done]") && calls.at(-1) === 'POST /api/session/ses_1/agent {"agent":"plan"}', calls)
+  check("an agent the person did not name is refused: the butler cannot pick the one with more permissions", (await run({ type: "agent", agent: "build" })).line.startsWith("[failed]") && (await run({ type: "agent", agent: "plan" }, "")).line.startsWith("[failed]"))
   check("agent switch on a session of another server is routed there", (await run({ type: "agent", agent: "plan", session: "xx~ses_9" })).line.startsWith("[done]"))
   check("automations list", (await run({ type: "automations" })).line.includes("auto_1 | nightly | cron 0 3 * * * | active"))
   const made = await run({ type: "automation_create", name: "check", when: { every: "1 hour" }, prompt: "run the tests" })
@@ -142,7 +143,7 @@ console.log("extras")
   check("two matches: it asks which, hands nothing over", amb.hangUp === undefined && amb.line.includes("both match") && handoffs.length === 2)
   check("an unknown server lists the ones there are", (await run({ type: "handoff", server: "zzz" })).line.includes("Predator, Pórtico, Portal"))
   const none = createExtras({ json, sessionJson: () => null, servers: () => [] })
-  check("a call not made by the app has no handoff", (await none.run({ type: "handoff", server: "x" }, { origin: "" })).line.startsWith("[failed]"))
+  check("a call not made by the app has no handoff", (await none.run({ type: "handoff", server: "x" }, { origin: "", words: "" })).line.startsWith("[failed]"))
 }
 
 console.log("in the butler: the risk gate and the actions")

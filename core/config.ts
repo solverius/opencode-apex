@@ -1730,6 +1730,8 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   // Where the voice server's key may go (to the app) and whether the butler reaches other servers' sessions.
   "voice.call.desktop.credential",
   "voice.call.crossServer",
+  // A repository must not switch off the question the person asked for before a call.
+  "voice.call.confirm",
   // What the voice model is told, may call and is asked to transcribe decides what the call can do and what is sent: global only.
   "voice.call.prompt",
   "voice.call.tools",

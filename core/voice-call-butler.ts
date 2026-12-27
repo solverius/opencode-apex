@@ -110,7 +110,7 @@ export interface ButlerServer {
 }
 
 export interface ButlerExtras {
-  run(action: ButlerAction, context: { readonly origin: string }): Promise<{ readonly line: string; readonly hangUp?: boolean }>
+  run(action: ButlerAction, context: { readonly origin: string; /** The person's own words of this turn: "" in a plan step nobody spoke. */ readonly words: string }): Promise<{ readonly line: string; readonly hangUp?: boolean }>
 }
 
 export interface ButlerDeps {
@@ -418,7 +418,7 @@ export function createButler(deps: ButlerDeps, origin: { sessionID: string; dire
           const stop = await gate(action, action.type, action.type === "automation_delete" ? action.id : action.name, action.type === "automation_delete" ? `delete the automation ${action.id}` : `${action.name}\n${action.prompt}`, words)
           if (stop) return stop
         }
-        const out = await server.extra.run(action, { origin: origin.sessionID })
+        const out = await server.extra.run(action, { origin: origin.sessionID, words })
         return { line: out.line, look: true, ...(out.hangUp ? { hangUp: true } : {}) }
       }
     }

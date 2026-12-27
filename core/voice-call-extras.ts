@@ -49,6 +49,8 @@ export function createExtras(deps: ExtrasDeps): ButlerExtras {
     async run(action: ButlerAction, context) {
       switch (action.type) {
         case "agent": {
+          // The agent decides what a session may do: only one the person named in their own words of this turn, never one the butler picked.
+          if (!plain(context.words).split(" ").some((w) => w === plain(action.agent)) && !plain(context.words).includes(plain(action.agent))) return { line: `[failed] the person did not name the agent ${action.agent}: ask which agent they want` }
           const target = action.session ?? context.origin
           if (target === "") return { line: "[failed] name the session whose agent should change" }
           const at = deps.sessionJson(target)

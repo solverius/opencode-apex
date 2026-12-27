@@ -94,6 +94,8 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
   let choice: Choice | undefined
   /** The notice of the destination (a server without apex…), shown in the drawer for this call. */
   let notice = ""
+  /** Who is being called, shown in the drawer while the call connects (same words as the greeting). */
+  let callingText = ""
 
   // A read can fail while apex loads: retried with the same growing pause as `voice.status` (gui/voice.ts).
   let failures = 0
@@ -321,6 +323,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     starting = true
     snap = null
     desktopCall = true
+    callingText = callingLine(App.Locale(), dest)
     notice = dest.notice ? noticeLine(App.Locale(), dest.notice, dest.notice === "no-apex" || dest.notice === "no-apex-session" ? dest.speakName : dest.hostName) : ""
     choice = undefined
     changed.Fire()
@@ -428,7 +431,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
             ui.row({ minH: 34, pl: 10, pr: 4, gap: 6, align: "center" }, [
               ui.frame({ w: 8, h: 8, radius: 4, fill: dot }, []),
               deaf ? ui.icon("apex-mic-off", { size: 14, color: "status-warning" }) : null,
-              ui.text(failed ? text : deaf ? say(phase === "connecting" ? "micWaiting" : "micQuiet") : say(phase) + (s?.muted && live ? ` · ${say("muted")}` : ""), { size: 12, color: failed ? "status-danger" : deaf ? "status-warning" : "text-base", shrink: true, ...(failed ? { wrap: true } : { truncate: true }) }),
+              ui.text(failed ? text : deaf ? say(phase === "connecting" ? "micWaiting" : "micQuiet") : phase === "connecting" && desktopCall && callingText !== "" ? callingText : say(phase) + (s?.muted && live ? ` · ${say("muted")}` : ""), { size: 12, color: failed ? "status-danger" : deaf ? "status-warning" : "text-base", shrink: true, ...(failed ? { wrap: true } : { truncate: true }) }),
               s && !failed ? ui.text(clock(s.elapsedMs), { size: 11, color: "text-weak" }) : null,
               ui.frame({ grow: 1 }, []),
               live
