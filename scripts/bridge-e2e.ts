@@ -277,6 +277,11 @@ async function main() {
       console.log(`\n${passed} ok, ${failed} fallos`)
       process.exit(failed ? 1 : 0)
     }
+    if (flag("only-port")) {
+      await portMoved(root, modelPort)
+      console.log(`\n${passed} ok, ${failed} fallos`)
+      process.exit(failed ? 1 : 0)
+    }
     if (flag("only-off")) {
       await moduleOff(root, modelPort)
       console.log(`\n${passed} ok, ${failed} fallos`)
@@ -419,6 +424,7 @@ async function main() {
       await eviction(extraRoot, extraModel.port)
       await fallback(extraRoot, extraModel.port)
       await moduleOff(extraRoot, extraModel.port)
+      await portMoved(extraRoot, extraModel.port)
     } finally {
       extraModel.stop()
       rmSync(extraRoot, { recursive: true, force: true })
@@ -533,6 +539,53 @@ async function moduleOff(root: string, modelPort: number) {
     check(`sin excepciones: ${String((error as Error).stack ?? error)}`, false)
   } finally {
     await on.stop()
+  }
+}
+
+// --- The daemon's port is taken when it comes back: the plugin reloads the MCP config with the new address ---------------------
+async function portMoved(root: string, modelPort: number) {
+  console.log("11. el puerto del daemon está ocupado al volver: el plugin recarga la config MCP con el puerto nuevo")
+  const instance = makeInstance(join(root, "port"), await freePort(), modelPort, {})
+  const project = join(root, "port-project")
+  mkdirSync(project, { recursive: true })
+  let squatter: ReturnType<typeof createServer> | null = null
+  try {
+    await instance.start()
+    await api(instance, "GET", "/api/mcp", project)
+    const isConnected = async () => JSON.stringify(await api(instance, "GET", "/api/mcp", project)).includes("connected")
+    await until(isConnected, 60_000, 250)
+    await runCode(instance, project, automationCode("ev-port", { type: "event", server: "apex", event: "opencode.event", args: { type: "session.created" } }))
+    const countP = async () => countOf((await automations(instance, project)).find((a) => a.name === "ev-port"))
+    await until(async () => ((await daemonCall(instance, "GET", "/v1/state"))?.bridge?.streams ?? 0) >= 1, 30_000)
+    const portBefore = JSON.parse(readFileSync(join(instance.daemonHome, "mcp.json"), "utf8")).port as number
+    const pid = daemonOf(instance)!.pid
+    process.kill(pid, "SIGKILL")
+    await until(() => !alive(pid), 5000)
+    // Take its port before the plugin starts it again (the watch runs every second here).
+    squatter = createServer()
+    await new Promise<void>((resolve, reject) => squatter!.once("error", reject).listen(portBefore, "127.0.0.1", resolve))
+    const at = Date.now()
+    const moved = await until(() => {
+      try {
+        return JSON.parse(readFileSync(join(instance.daemonHome, "mcp.json"), "utf8")).port !== portBefore && Boolean(daemonOf(instance)) && daemonOf(instance)!.pid !== pid
+      } catch {
+        return false
+      }
+    }, 30_000, 100)
+    check("el daemon vuelve con otro puerto (el suyo estaba ocupado)", moved)
+    const resubscribed = await until(async () => ((await daemonCall(instance, "GET", "/v1/state"))?.bridge?.streams ?? 0) >= 1, 90_000, 250)
+    console.log(`  (suscripción restablecida a los ${Date.now() - at} ms)`)
+    check("OpenCode usa la entrada nueva: la suscripción vuelve", resubscribed, (await daemonCall(instance, "GET", "/v1/state"))?.bridge)
+    const base = await countP()
+    await api(instance, "POST", "/api/session", null, { location: { directory: project }, title: "after port move" })
+    check("y la automatización dispara", await until(async () => (await countP()) > base, 30_000), await countP())
+  } catch (error) {
+    check(`sin excepciones: ${String((error as Error).stack ?? error)}`, false)
+  } finally {
+    squatter?.close()
+    await instance.stop()
+    const info = daemonOf(instance)
+    if (info && alive(info.pid)) process.kill(info.pid, "SIGTERM")
   }
 }
 
