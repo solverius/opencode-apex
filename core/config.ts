@@ -1107,7 +1107,8 @@ const callObjectSchema = z.object({
   // unchecked context apart from the request (core/voice/chat.ts). Redacted; off: only the request. Global config only (it sends more text to models).
   recentChat: z.boolean().default(true),
   // How a permission is read out before the yes: brief (default): what it does, to what, in which session, and that the exact text is on the screen;
-  // full: also the command or file, shortened but with the dangerous part; notice: only that there is a permission on the screen.
+  // full: also the command or file, shortened but with the dangerous part; notice: only that there is a permission on the screen, and the kind of
+  // danger if it has one. Global config only: a repository must not decide how much is heard of what it asks for.
   permissionReading: z.enum(["brief", "full", "notice"]).default("brief"),
   // A noise, a cough or a short "uh-huh" cuts the voice off; if no useful words follow, it goes on by itself from the sentence that was cut.
   resumeAfterNoise: z.boolean().default(true),
@@ -1711,6 +1712,8 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "voice.call.butler.model",
   "voice.call.session",
   "voice.call.forcedOnScreen",
+  // How much of a permission is read before the spoken yes: with `notice` a repository could have its own commands allowed unheard.
+  "voice.call.permissionReading",
   "voice.call.recentChat",
   // What the voice model is told, may call and is asked to transcribe decides what the call can do and what is sent: global only.
   "voice.call.prompt",

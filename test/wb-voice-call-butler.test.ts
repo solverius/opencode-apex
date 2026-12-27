@@ -93,7 +93,7 @@ const OPEN = '{"say":""}'
 }
 {
   const ALLOW = '{"say":"Permitido.","do":[{"type":"permission","id":"p1","allow":true}]}'
-  const r = rig([OPEN, ALLOW, '{"say":"No hay nada que permitir."}', '{"say":"Quiere borrar la carpeta dist. ¿Lo permito?","do":[{"type":"permission","id":"p1","allow":true}]}', ALLOW, '{"say":"¿Sí o no?"}', ALLOW], { review: async () => ({ ok: true, reason: "" }) })
+  const r = rig([OPEN, ALLOW, '{"say":"No hay nada que permitir."}', ALLOW, ALLOW], { review: async () => ({ ok: true, reason: "" }) })
   r.asks.permissions = [{ id: "p1", sessionID: "ses_1", line: "shell: rm -rf dist" }]
   await r.butler.turn("sí", "")
   check("a yes before the permission was read out allows nothing", r.log.length === 0)
@@ -101,7 +101,7 @@ const OPEN = '{"say":""}'
   check("the permission is read out, and not answered by the model itself", question?.includes("¿Lo autorizo?") === true && question.includes("rm -rf dist") && r.log.length === 0, [question, r.log])
   check("it is asked once", (await r.butler.asks("ses_1")) === null)
   const unclear = await r.butler.turn("¿y eso qué borra?", "yes")
-  check("words that are no yes allow nothing, whatever the models read", r.log.length === 0 && unclear?.say === "¿Sí o no?")
+  check("words that are no yes allow nothing, whatever the models read", r.log.length === 0 && /^Permiso para ejecutar «rm -rf dist».*¿Lo autorizo\?/.test(unclear?.say ?? ""), unclear)
   await r.butler.turn("Sí, dale", "")
   check("a clear yes allows it once", r.log.join() === "allow:ses_1:p1:true", r.log)
 }
@@ -245,19 +245,19 @@ const ASK_FIRST = '{"say":"Eso borra la carpeta dist. ¿Lo hago?"}'
   let reviews = 0
   const object = async () => (reviews++, { ok: false, reason: "it deletes files" })
   const ALLOW = '{"say":"Permitido.","do":[{"type":"permission","id":"p9","allow":true}]}'
-  const r = rig([OPEN, '{"say":"Quiere borrar dist. ¿Lo permito?"}', ALLOW, '{"say":"El asesor lo ve arriesgado. ¿Seguro?"}', ALLOW], { review: object })
+  const r = rig([OPEN, ALLOW, '{"say":"El asesor lo ve arriesgado. ¿Seguro?"}', ALLOW], { review: object })
   r.asks.permissions = [{ id: "p9", sessionID: "ses_1", line: "shell: rm -rf dist" }]
   await r.butler.asks("ses_1")
   await r.butler.turn("sí", "")
-  check("a risky permission is reviewed before it is allowed, and held when the advisor objects", reviews === 1 && r.log.length === 0 && r.prompts[3]!.includes("[held]"), r.prompts[3])
+  check("a risky permission is reviewed before it is allowed, and held when the advisor objects", reviews === 1 && r.log.length === 0 && r.prompts[2]!.includes("[held]"), r.prompts)
   await r.butler.turn("sí, adelante", "")
   check("the person's yes on the next turn allows that permission", r.log.join() === "allow:ses_1:p9:true" && reviews === 1, r.log)
-  const calm = rig([OPEN, '{"say":"Quiere listar. ¿Lo permito?"}', '{"say":"Hecho.","do":[{"type":"permission","id":"p8","allow":true}]}'], { review: object })
+  const calm = rig([OPEN, '{"say":"Hecho.","do":[{"type":"permission","id":"p8","allow":true}]}'], { review: object })
   calm.asks.permissions = [{ id: "p8", sessionID: "ses_1", line: "shell: ls -la" }]
   await calm.butler.asks("ses_1")
   await calm.butler.turn("sí", "")
   check("an ordinary permission needs no advisor", calm.log.join() === "allow:ses_1:p8:true")
-  const no = rig([OPEN, '{"say":"¿Lo permito?"}', '{"say":"Denegado.","do":[{"type":"permission","id":"p7","allow":false}]}'], { review: object })
+  const no = rig([OPEN, '{"say":"Denegado.","do":[{"type":"permission","id":"p7","allow":false}]}'], { review: object })
   no.asks.permissions = [{ id: "p7", sessionID: "ses_1", line: "shell: rm -rf dist" }]
   await no.butler.asks("ses_1")
   await no.butler.turn("no", "")
@@ -393,13 +393,13 @@ check("screen only: it still says the screen alone", !/decírmelo/.test(waitLine
 // 2.4.31: a yes known only from the voice model's reading allows nothing.
 {
   const ALLOW = '{"say":"Permitido.","do":[{"type":"permission","id":"p1","allow":true}]}'
-  const r = rig([OPEN, '{"say":"Quiere borrar dist. ¿Lo permito?"}', ALLOW, '{"say":"Eso tiene que ser en la pantalla."}'])
+  const r = rig([OPEN, ALLOW, '{"say":"Eso tiene que ser en la pantalla."}'])
   r.asks.permissions = [{ id: "p1", sessionID: "ses_1", line: "shell: rm -rf dist" }]
   await r.butler.asks("ses_1")
   const out = await r.butler.turn("sí, dale", "yes", false)
   check("a yes that is only the model's reading allows nothing", r.log.length === 0, r.log)
-  check("the butler is told it was not the person's words and must send them to the screen", r.prompts[2]!.includes("did not come through") && r.prompts[3]!.includes("on the screen") && out?.say.includes("pantalla") === true, r.prompts)
-  const heard = rig([OPEN, '{"say":"Quiere borrar dist. ¿Lo permito?"}', ALLOW], { review: async () => ({ ok: true, reason: "" }) })
+  check("the butler is told it was not the person's words and must send them to the screen", r.prompts[1]!.includes("did not come through") && r.prompts[2]!.includes("on the screen") && out?.say.includes("pantalla") === true, r.prompts)
+  const heard = rig([OPEN, ALLOW], { review: async () => ({ ok: true, reason: "" }) })
   heard.asks.permissions = [{ id: "p1", sessionID: "ses_1", line: "shell: rm -rf dist" }]
   await heard.butler.asks("ses_1")
   await heard.butler.turn("sí, dale", "", true)
