@@ -27,7 +27,7 @@ import type { CallBridge } from "./call-bridge"
 import { statusRetrySeconds } from "./voice-model"
 import { createDesktopCall, type DesktopCall, type DesktopHost, type ProcLike } from "./call-desktop"
 import { HELPER_HASH, HELPER_SOURCE } from "./call-helper-source"
-import { callingLine, onScreen, chooseTarget, confirmLine, greetingLine, menuItems, noticeLine, refusalLine, type Choice, type Destination, type ServerView, type Target } from "./call-target-model"
+import { callingLine, onScreen, sameServers, serverName, chooseTarget, confirmLine, greetingLine, menuItems, noticeLine, refusalLine, type Choice, type Destination, type ServerView, type Target } from "./call-target-model"
 
 type WindowCtx = Parameters<Parameters<typeof plugin.defineWindow>[0]>[0]
 type Obj = Record<string, unknown>
@@ -138,21 +138,26 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
     return next
   }
   async function probeAll(force = false): Promise<void> {
-    const at = screen()
+    const at = located()
     await Promise.all([...Servers.List().filter((s) => s.state === "ready").map((s) => s.key), ...(at?.unlisted ? [at.key] : [])].map((key) => probe(key, force)))
   }
-  const listedViews = (): ServerView[] => Servers.List().map((s) => ({ key: s.key, name: s.name, state: s.state, isLocal: s.isLocal, ...(statuses.has(s.key) ? { apex: !!statuses.get(s.key)!.status && statuses.get(s.key)!.status!.enabled && statuses.get(s.key)!.status!.available } : {}) }))
+  const listedViews = (): ServerView[] => Servers.List().map((s) => ({ key: s.key, name: serverName(s.name, statuses.get(s.key)?.status?.host), state: s.state, isLocal: s.isLocal, ...(statuses.has(s.key) ? { apex: !!statuses.get(s.key)!.status && statuses.get(s.key)!.status!.enabled && statuses.get(s.key)!.status!.available } : {}) }))
   /** The listed servers, and the one on screen when the list lacks it but apex answered there. */
-  const serverViews = (): ServerView[] => {
-    const at = screen()
-    return at?.unlisted && statuses.get(at.key)?.status ? [...listedViews(), { key: at.key, name: at.key === "local" ? "local" : at.key, state: "ready", isLocal: at.key === "local" || Servers.Endpoint(at.key)?.sameMachine === true, apex: statuses.get(at.key)!.status!.enabled }] : listedViews()
+  const everyView = (): ServerView[] => {
+    const at = located()
+    return at?.unlisted && statuses.get(at.key)?.status ? [...listedViews(), { key: at.key, name: serverName(at.key, statuses.get(at.key)?.status?.host), state: "ready", isLocal: at.key === "local" || Servers.Endpoint(at.key)?.sameMachine === true, apex: statuses.get(at.key)!.status!.enabled }] : listedViews()
   }
+  const joined = (): ReturnType<typeof sameServers> => sameServers(everyView(), (key) => statuses.get(key)?.status?.server)
+  const serverViews = (): ServerView[] => joined().servers
   /** The server on screen: `App.Route()` and `Servers.List()` do not always name it the same way. */
-  const screen = (): ReturnType<typeof onScreen> => {
+  const located = (): ReturnType<typeof onScreen> => {
     const route = App.Route()
     return onScreen({ ...(route.kind === "session" && route.server ? { named: route.server } : {}), current: Servers.Current(), servers: Servers.List(), urlOf: (key) => Servers.Endpoint(key)?.url })
   }
-  const currentKey = (): string | null => screen()?.key ?? null
+  const currentKey = (): string | null => {
+    const at = located()
+    return at ? joined().keep(at.key) : null
+  }
 
   function desktopHost(): DesktopHost {
     return {
@@ -175,7 +180,7 @@ export function attachCall(ctx: WindowCtx, bridge: CallBridge): void {
         const Secrets = ctx.GetService("Secrets")
         return Secrets.Available() ? Secrets.GetAsync(key).catch(() => null) : null
       },
-      servers: () => Servers.List().map((s) => ({ key: s.key, name: s.name, ready: s.state === "ready" })),
+      servers: () => serverViews().map((s) => ({ key: s.key, name: s.name, ready: s.state === "ready" })),
       viewing: () => {
         const route = App.Route()
         return route.kind === "session" && route.sessionId ? { server: currentKey() ?? "", sessionId: route.sessionId } : null

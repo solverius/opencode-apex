@@ -44,6 +44,8 @@ import type { SpokenAnswer } from "./voice/consent.js"
 import { isRisky } from "./voice/risk.js"
 import { publicTarget, resolveCallTarget, type ResolveResult } from "./voice/call-config.js"
 import { APEX_VERSION } from "./version.js"
+import { createHash } from "node:crypto"
+import { hostname } from "node:os"
 import type { EmptyInput, WbHandlers } from "./workbench-rpc.js"
 
 type VoiceConfig = ApexConfig["voice"]
@@ -183,6 +185,9 @@ export interface Running {
 
 type Reply = Record<string, unknown>
 const fail = (code: string, error: string): Reply => ({ error, code })
+
+/** Which server process this is, and its computer: the app may list it twice, under names of its own ("sidecar" is its word for the local one). */
+const SELF = { server: createHash("sha256").update(`${hostname()}:${process.pid}`).digest("hex").slice(0, 16), host: hostname() }
 
 export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
   const store: CallStore = deps.shared ?? {}
@@ -482,7 +487,7 @@ export function createCallHandlers(deps: CallRpcDeps): WbHandlers {
       const mode = modeOf(cfg.call.mode)
       const resolved = deps.resolve(cfg.call.model)
       // What the window needs to decide how to call: whether the app makes the call, whether it asks first, and whether it greets.
-      const window = { desktop: cfg.call.desktop?.enabled !== false, confirm: cfg.call.confirm === true, greeting: cfg.call.greeting !== false, crossServer: cfg.call.crossServer !== false, apex: APEX_VERSION }
+      const window = { desktop: cfg.call.desktop?.enabled !== false, confirm: cfg.call.confirm === true, greeting: cfg.call.greeting !== false, crossServer: cfg.call.crossServer !== false, apex: APEX_VERSION, ...SELF }
       if (!resolved.ok) return { enabled: true, available: false, mode, ...window, code: resolved.code, error: resolved.error }
       return { enabled: true, available: true, mode, ...window, ...publicTarget(resolved.target) }
     },

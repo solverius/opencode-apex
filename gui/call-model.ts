@@ -34,6 +34,10 @@ export interface CallStatus {
   confirm?: boolean
   greeting?: boolean
   crossServer?: boolean
+  /** Which server process answers: the app may list one server twice, by its local and by its tunnel address. */
+  server?: string
+  /** The name of its computer. */
+  host?: string
 }
 
 export const PHASES: readonly CallPhase[] = ["connecting", "listening", "hearing", "thinking", "speaking", "ended"]
@@ -77,6 +81,8 @@ export function statusOf(out: unknown): CallStatus | null {
     ...(typeof out.confirm === "boolean" ? { confirm: out.confirm } : {}),
     ...(typeof out.greeting === "boolean" ? { greeting: out.greeting } : {}),
     ...(typeof out.crossServer === "boolean" ? { crossServer: out.crossServer } : {}),
+    ...(typeof out.server === "string" && out.server !== "" ? { server: out.server.slice(0, 64) } : {}),
+    ...(typeof out.host === "string" && out.host !== "" ? { host: out.host.slice(0, 64) } : {}),
   }
 }
 

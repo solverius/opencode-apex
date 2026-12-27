@@ -30,6 +30,7 @@ export interface ServerView {
   readonly apex?: boolean
 }
 
+const LOCAL = "local"
 const address = (text: string): string => text.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "").replace(/^(localhost|\[::1\])(?=:|$)/, "127.0.0.1")
 
 /**
@@ -48,6 +49,27 @@ export function onScreen(input: { readonly named?: string; readonly current: str
   if (listed !== undefined) return { key: listed }
   if (input.current) return { key: input.current, unlisted: true }
   return servers.length === 1 ? { key: servers[0]!.key } : null
+}
+
+/**
+ * One entry per server: the app lists one twice when it reaches it by two addresses (this computer's and the tunnel's). `id` is what the server
+ * says of itself; without one an entry is never joined to another. The one of this computer stays, else one that is ready, else the first.
+ */
+export function sameServers(servers: readonly ServerView[], id: (key: string) => string | undefined): { readonly servers: ServerView[]; readonly keep: (key: string) => string } {
+  const groups = new Map<string, ServerView[]>()
+  for (const s of servers) {
+    const own = id(s.key) ?? `key:${s.key}`
+    groups.set(own, [...(groups.get(own) ?? []), s])
+  }
+  const best = (group: ServerView[]): ServerView => group.find((s) => s.key === LOCAL && s.state === "ready") ?? group.find((s) => s.isLocal && s.state === "ready") ?? group.find((s) => s.state === "ready") ?? group[0]!
+  const kept = new Map([...groups.values()].flatMap((group) => group.map((s) => [s.key, best(group).key] as const)))
+  return { servers: servers.filter((s) => kept.get(s.key) === s.key), keep: (key) => kept.get(key) ?? key }
+}
+
+/** The name to show and say: the app's own, unless it is one of its technical words or an address; then the name of the computer. */
+export function serverName(name: string, host: string | undefined): string {
+  const technical = /^(sidecar|local|localhost|default|server|servidor|this computer)$/i.test(name.trim()) || /:\/\/|^\d+(\.\d+){3}|^\[|:\d+$|\.opentunnel\./i.test(name.trim())
+  return technical && host ? host.replace(/\.(local|lan|home)$/i, "") : name
 }
 
 /** A choice made in the menu for one call. */
@@ -97,7 +119,6 @@ export function speakable(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f<>{}[\]`"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40)
 }
 
-const LOCAL = "local"
 
 export function chooseTarget(input: TargetInput): Target {
   const byKey = new Map(input.servers.map((s) => [s.key, s]))

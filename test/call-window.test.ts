@@ -73,7 +73,7 @@ function working(helper: { written: string[]; emit: (event: Record<string, unkno
   return { Write: (text: string, close?: boolean) => (helper.written.push(text), close && (alive = false), true), Kill: () => void (alive = false), Running: () => alive, Output: { Connect: (f: typeof out) => void (out = f) }, Exited: { Connect() {} } }
 }
 
-interface FakeServer { key: string; name: string; state: string; isLocal: boolean; apex: boolean; url?: string; current?: boolean }
+interface FakeServer { key: string; name: string; state: string; isLocal: boolean; apex: boolean; url?: string; current?: boolean; id?: string; host?: string }
 function world(over: { hidden?: string[]; noCurrent?: boolean; servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; greeting?: boolean; remote?: Record<string, unknown>; state?: () => Record<string, unknown>; files?: Map<string, string>; helper?: { written: string[]; emit: (event: Record<string, unknown>) => void }; writeOk?: boolean; crossServer?: Record<string, boolean>; locale?: string; current?: string } = {}) {
   const servers: FakeServer[] = over.servers ?? [
     { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true },
@@ -97,7 +97,7 @@ function world(over: { hidden?: string[]; noCurrent?: boolean; servers?: FakeSer
       const key = options?.server ?? current
       const s = servers.find((x) => x.key === key) ?? (over.hidden?.includes(key ?? "") ? { apex: true } : undefined)
       if (!s || !s.apex) return { ok: false, status: 404, text: "" }
-      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, crossServer: over.crossServer?.[key ?? ""] !== false } } }
+      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", ...(s && "id" in s && s.id ? { server: s.id } : {}), ...(s && "host" in s && s.host ? { host: s.host } : {}), desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, crossServer: over.crossServer?.[key ?? ""] !== false } } }
       if (method === "call.remote.start") return { ok: true, status: 200, text: "", json: { output: over.remote ?? { error: "stop here", code: "off" } } }
       if (method === "call.state" && over.state) return { ok: true, status: 200, text: "", json: { output: over.state() } }
       return { ok: true, status: 200, text: "", json: { output: { ok: true } } }
@@ -196,6 +196,28 @@ console.log("the app names the server its own way")
   const lost = world({ servers: [mine, other], route: session("http://gone:1"), noCurrent: true })
   check("one that is neither listed nor answers: no other is called", (await called(lost)) === undefined)
   check("and the message says what was seen", textOf(lost.draw()).includes("http://gone:1") && textOf(lost.draw()).includes("Mi PC"), textOf(lost.draw()))
+}
+
+console.log("one server listed twice")
+{
+  const side: FakeServer = { key: "local", name: "sidecar", state: "ready", isLocal: true, apex: true, id: "p1", host: "workshop-pc" }
+  const tunnel: FakeServer = { key: "https://x.opentunnel.example", name: "workshop-pc", state: "ready", isLocal: false, apex: true, id: "p1", host: "workshop-pc" }
+  const far: FakeServer = { key: "http://far:4096", name: "far", state: "ready", isLocal: false, apex: true, id: "p2", host: "far" }
+  const at = (server: string) => world({ servers: [tunnel, side, far].map((s) => ({ ...s })), route: { kind: "session", server, sessionId: "ses_1", directory: "/w" }, current: server })
+  for (const from of ["local", "https://x.opentunnel.example"]) {
+    const w = at(from)
+    await until(() => w.icon() !== null && w.rpcs.filter((r) => r.method === "call.status").length >= 3)
+    await wait(20)
+    ;((w.icon()!.children as Node[])[1]!.props.onPress as () => void)()
+    await wait(20)
+    const drawn = textOf(w.draw())
+    check(`one butler for it, with the computer's name (${from})`, drawn.split("Mayordomo de workshop-pc").length === 2 && !drawn.includes("sidecar") && drawn.includes("Mayordomo de far"), drawn)
+    const c = at(from)
+    await until(() => c.icon() !== null && c.rpcs.filter((r) => r.method === "call.status").length >= 3)
+    await wait(20)
+    presser(c)()
+    check("the call goes to it by the address of this computer", await until(() => c.rpcs.some((r) => r.method === "call.remote.start")) && c.rpcs.find((r) => r.method === "call.remote.start")!.server === "local", c.rpcs.filter((r) => r.method === "call.remote.start"))
+  }
 }
 
 console.log("the menu and the confirmation")
