@@ -132,7 +132,8 @@ export function createController(
         scan,
         pushDisabled,
         alert: (text) => {
-          cell.notice = text
+          // A cycle can have more than one thing to say, and each is said once: none may replace another that nobody saw yet.
+          cell.notice = cell.notice ? `${cell.notice}\n${text}` : text
         },
         ...(extra.gitTimeoutMs !== undefined ? { gitTimeoutMs: extra.gitTimeoutMs } : {}),
       },

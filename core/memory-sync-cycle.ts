@@ -11,12 +11,13 @@
 import { createHash, randomUUID } from "node:crypto"
 import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { REDACTION_MARKER, scanProposal } from "./learn-scan.js"
+import { REDACTION_MARKER } from "./learn-scan.js"
 import { ordersFile } from "./memory-orders.js"
 import {
   INCOMING_MAX_FILES,
   maxBytesFor,
   deletionGuard,
+  itemKeys,
   isSyncedPath,
   mergeEntityPage,
   mergeLogFile,
@@ -117,7 +118,7 @@ export interface CycleDeps {
   /** A consolidation pass is active in this process: the cycle is skipped. */
   readonly busy?: () => boolean
   /** Returns a reason when the text holds a secret (outgoing files and incoming orders). */
-  readonly scan?: (text: string) => string | undefined
+  readonly scan?: SecretScan
   /** Called once when the auth fails or the deletion guard first trips (the module turns it into a notice for the person). */
   readonly alert?: (text: string) => void
   /**
@@ -333,61 +334,116 @@ export function newestSyncedMtime(wikiDir: string): number {
   return newest
 }
 
+/** The secret scanner of the sync: a reason when the text holds a secret. `mask`: the same text with the secrets masked. */
+export type SecretScan = ((text: string) => string | undefined) & { readonly mask?: (text: string) => string }
+
+/** A BEGIN or END line of a private key (PEM, OpenSSH, PGP, SSH2), whole or cut, and the marks of the formats without one (or of a bare body). */
+const KEY_BEGIN = /-{4,5} ?BEGIN [A-Z0-9 ]*PRIVATE KEY/gi
+const KEY_END = /-{4,5} ?END [A-Z0-9 ]*PRIVATE KEY/gi
+const KEY_OTHER = /PuTTY-User-Key-File-\d|\bPrivate-Lines: *\d|\bAGE-SECRET-KEY-1[A-Z0-9]|b3BlbnNzaC1rZXktdjE|\bMC4CAQAwBQYDK2VwBCIEI|\bMII(?!BIjAN|CIjAN)[A-Za-z0-9+/]{200}/i
+const PUBLIC_BLOCK = /-----BEGIN ((?:(?!PRIVATE)[A-Z0-9 ])+)-----[\s\S]*?-----END \1-----/g
+/** One line of an encoded body: base64 of the widths the key tools write, with upper case, lower case and digits (not a hex sum). */
+const BODY_LINE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9+/]{60,80}={0,2}$/
+
+const count = (text: string, re: RegExp): number => (text.match(re) ?? []).length
+
+/**
+ * Any part of a private key: a BEGIN or END mark (the redact patterns need both), or two lines in a row that look like the encoded
+ * body of one outside a public block (a certificate, a public key). In doubt the answer is yes: the text then stays on this machine.
+ */
+export function holdsKeyMaterial(text: string): boolean {
+  if (count(text, KEY_BEGIN) + count(text, KEY_END) > 0 || KEY_OTHER.test(text)) return true
+  let run = 0
+  for (const raw of text.replace(PUBLIC_BLOCK, "\n\n").split(/\r?\n|\\r?\\n|\\n/)) {
+    const line = raw.replace(/^[\s\-*>|"'`]+/, "").replace(/(?: ⟨[^⟩]*⟩)+$/, "").replace(/[\s"'`\\|,;]+$/, "")
+    run = BODY_LINE.test(line) ? run + 1 : 0
+    if (run >= 2) return true
+  }
+  return false
+}
+
+/** Every key in the text starts and ends in it: nothing of it can be in the text around. */
+const wholeKeys = (text: string): boolean => count(text, KEY_BEGIN) > 0 && count(text, KEY_BEGIN) === count(text, KEY_END)
+
+export interface StrippedFile {
+  readonly text: string
+  /** Left out of what is pushed. */
+  readonly dropped: { line: number; item: string }[]
+  /** Flagged, but the repository has them already: they stay there (taking them out would delete them on the other machines). */
+  readonly synced: { line: number; item: string }[]
+}
+
+const untagged = (line: string): string => line.trim().replace(/ ⟨src:[^⟩\n]*⟩$/, "")
+
 /**
  * An outgoing file with a secret in it: the entry (log) or line (entity page) that holds it is left out of what is pushed, and the
- * rest of the file goes. Undefined when that is not enough (nothing found per item, or the rest still scans as a secret): the whole
- * file is then held back, as before. The local file is never touched here.
+ * rest of the file goes. Undefined when that is not safe, and the whole file is then held back: nothing found per item, the rest
+ * still scans as a secret, a secret that covers more than its line (what is kept must be exactly what the scanner leaves alone in the
+ * whole text), or a private key that is not whole inside one log entry. `remote`: the file as the repository has it.
+ * The local file is never touched here.
  */
-export function stripSecretItems(path: string, text: string, scan: (text: string) => string | undefined): { text: string; dropped: { line: number; item: string }[] } | undefined {
+export function stripSecretItems(path: string, text: string, scan: SecretScan, remote: string | null = null): StrippedFile | undefined {
+  const isLog = path.startsWith("log/")
+  if (!isLog && !path.startsWith("entities/")) return undefined
+  if (!isLog && holdsKeyMaterial(text)) return undefined
   const lines = text.split("\n")
-  const keep: string[] = []
-  const dropped: { line: number; item: string }[] = []
-  if (path.startsWith("log/")) {
+  /** The items in order: a flagged one has `item`. */
+  const parts: { line: number; lines: string[]; item?: string }[] = []
+  if (isLog) {
     const starts = lines.flatMap((l, i) => (l.startsWith("## ") ? [i] : []))
-    keep.push(...lines.slice(0, starts[0] ?? lines.length))
-    starts.forEach((s, n) => {
+    parts.push({ line: 1, lines: lines.slice(0, starts[0] ?? lines.length) })
+    for (const [n, s] of starts.entries()) {
       const block = lines.slice(s, starts[n + 1] ?? lines.length)
-      if (scan(block.join("\n"))) dropped.push({ line: s + 1, item: "entry" })
-      else keep.push(...block)
-    })
-  } else if (path.startsWith("entities/")) {
-    lines.forEach((l, i) => {
-      if (l.trim() !== "" && scan(l)) dropped.push({ line: i + 1, item: "line" })
-      else keep.push(l)
-    })
-  } else return undefined
-  if (dropped.length === 0) return undefined
-  const out = keep.join("\n")
-  return scan(out) ? undefined : { text: out, dropped }
-}
-
-const SCAN_CHUNK = 5000
-const SCAN_OVERLAP = 200
-
-/** " (line N)": where the secret is, so the person can fix the page. Never the text. Empty when it spans lines. */
-function lineOf(text: string, start: number, chunk: string, mask: (text: string) => string): string {
-  const first = text.slice(0, start).split("\n").length
-  const lines = chunk.split("\n")
-  const at = lines.findIndex((body) => scanProposal({ title: "", body, evidence: "" }, mask, REDACTION_MARKER).reject !== undefined)
-  return at < 0 ? "" : ` (line ${first + at})`
+      const body = block.join("\n")
+      if (holdsKeyMaterial(body) && !wholeKeys(body)) return undefined
+      parts.push({ line: s + 1, lines: block, ...(scan(body) ? { item: "entry" } : {}) })
+    }
+  } else {
+    lines.forEach((l, i) => parts.push({ line: i + 1, lines: [l], ...(l.trim() !== "" && scan(l) ? { item: "line" } : {}) }))
+  }
+  if (!parts.some((p) => p.item)) return undefined
+  const safe = parts.filter((p) => !p.item).flatMap((p) => p.lines)
+  if (scan(safe.join("\n"))) return undefined
+  if (scan.mask) {
+    // In the whole text, every line that is kept must be free of the secret: one that is part of a longer match is not.
+    const masked = scan.mask(text).split("\n")
+    let at = 0
+    for (const line of safe) {
+      while (at < masked.length && masked[at] !== line) at++
+      if (at++ >= masked.length) return undefined
+    }
+  }
+  const known = new Set(isLog ? itemKeys(path, remote) : (remote ?? "").replace(/\r\n/g, "\n").split("\n").map(untagged))
+  const isKnown = (p: { lines: string[] }): boolean => known.has(isLog ? (itemKeys(path, p.lines.join("\n"))[0] ?? "") : untagged(p.lines[0] ?? ""))
+  const dropped: { line: number; item: string }[] = []
+  const synced: { line: number; item: string }[] = []
+  const out: string[] = []
+  for (const p of parts) {
+    if (p.item && !isKnown(p)) {
+      dropped.push({ line: p.line, item: p.item })
+      continue
+    }
+    if (p.item) synced.push({ line: p.line, item: p.item })
+    out.push(...p.lines)
+  }
+  return { text: out.join("\n"), dropped, synced }
 }
 
 /**
- * Secret scanner for sync: the learn-proposal scanner (core/learn-scan.ts) over chunks, because it refuses long
- * texts outright and a page may be long. Chunks overlap, so a secret on a boundary is still seen whole.
- * `redact` returns the text with secrets masked (the redact module); without it only `[SECRET:` markers count.
+ * Secret scanner for sync. It reads the whole text at once: a private key is longer than any overlap between pieces, so a text cut in
+ * pieces lets one through. `redact` returns the text with secrets masked (the redact module); without it only `[SECRET:`
+ * markers and private keys count. The reason names the line, never the text.
  */
-export function makeSecretScanner(redact: (text: string) => string | undefined): (text: string) => string | undefined {
+export function makeSecretScanner(redact: (text: string) => string | undefined): SecretScan {
   const mask = (text: string): string => redact(text) ?? text
-  return (text) => {
-    for (let start = 0; start < text.length; start += SCAN_CHUNK - SCAN_OVERLAP) {
-      const chunk = text.slice(start, start + SCAN_CHUNK)
-      const scan = scanProposal({ title: "", body: chunk, evidence: "" }, mask, REDACTION_MARKER)
-      if (scan.reject && /secret found/.test(scan.reject)) return `${scan.reject}${lineOf(text, start, chunk, mask)}`
-      if (start + SCAN_CHUNK >= text.length) break
-    }
-    return undefined
+  const scan = (text: string): string | undefined => {
+    const masked = mask(text)
+    if (masked === text && !REDACTION_MARKER.test(text)) return holdsKeyMaterial(text) ? "secret found: private key" : undefined
+    const after = masked.split("\n")
+    const at = text.split("\n").findIndex((line, i) => line !== after[i] || REDACTION_MARKER.test(line))
+    return `secret found: not saved${at < 0 ? "" : ` (line ${at + 1})`}`
   }
+  return Object.assign(scan, { mask })
 }
 
 // ---------------------------------------------------------------------------
@@ -540,29 +596,63 @@ export async function runCycle(config: SyncConfig, givenPaths: SyncPaths, deps: 
       }
       for (const [path, reason] of frozen) log("warn", `memory sync: ${path} not synced (${reason})`)
       for (const item of result.skipped) freeze(item.path, item.reason)
+      let held = false
       if (deps.scan) {
+        const keyOf = (...parts: string[]): string => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 16)
+        const tellOnce = (key: string, text: string): void => {
+          if (seen.has(key)) return
+          seen.add(key)
+          deps.alert?.(text)
+        }
         for (const [path, text] of [...merged]) {
-          if (text === null || noApply.has(path) || text === remoteFiles.get(path)) continue
-          const hit = deps.scan(text)
-          if (!hit) continue
-          const cut = stripSecretItems(path, text, deps.scan)
-          if (!cut) {
-            freeze(path, `outgoing: ${hit}`)
+          if (text === null || noApply.has(path)) continue
+          const holdKey = keyOf(path, "held")
+          if (text === remoteFiles.get(path)) {
+            seen.delete(holdKey)
             continue
           }
+          // The local text is looked at too: the merge drops repeated lines, so a second key could reach it without its marks.
+          const mine = local.get(path)
+          const hit = deps.scan(text) ?? (mine !== undefined && holdsKeyMaterial(mine) ? "secret found: private key" : undefined)
+          if (!hit) {
+            seen.delete(holdKey)
+            continue
+          }
+          held = true
+          const theirs = remoteFiles.get(path) ?? null
+          const cut = stripSecretItems(path, text, deps.scan, theirs)
+          if (!cut) {
+            freeze(path, `outgoing: ${hit}`)
+            tellOnce(holdKey, `memory sync: ${path} holds something that looks like a secret (${holdsKeyMaterial(text) ? "a private key or a part of one" : "it cannot be told apart from the rest"}). The whole file stays on this machine and is not synced. Take it out of the file, then run /memory-sync now.`)
+            continue
+          }
+          seen.delete(holdKey)
           merged.set(path, cut.text)
           full.set(path, text)
           for (const d of cut.dropped) {
-            const key = createHash("sha256").update(`${path}\0${d.item}\0${lines0(text, d.line)}`).digest("hex").slice(0, 16)
             log("warn", `memory sync: ${path} line ${d.line}: ${d.item} not synced (looks like a secret); the rest of the file is`)
-            if (!seen.has(key)) {
-              seen.add(key)
-              deps.alert?.(`memory sync: ${path} line ${d.line} holds something that looks like a secret. That ${d.item === "entry" ? "entry" : "line"} stays on this machine and is not synced; the rest of the file is. Edit or remove it, then run /memory-sync now.`)
-            }
+            tellOnce(keyOf(path, d.item, lines0(text, d.line)), `memory sync: ${path} line ${d.line} holds something that looks like a secret. That ${d.item} stays on this machine and is not synced; the rest of the file is. Edit or remove it, then run /memory-sync now.`)
+          }
+          for (const d of cut.synced) {
+            log("warn", `memory sync: ${path} line ${d.line}: ${d.item} looks like a secret and is already in the repository; left there`)
+            tellOnce(keyOf(path, "synced", d.item, lines0(text, d.line)), `memory sync: ${path} line ${d.line} holds something that looks like a secret and is already in the repository (it was synced before). Nothing was deleted on your other machines. If it is a secret, change it; removing the ${d.item} here removes it from all of them, but the git history keeps it.`)
           }
         }
       }
       for (const path of frozen.keys()) merged.delete(path)
+
+      // What is really pushed: held files and entries do not count.
+      let { added, removed } = result
+      if (held) {
+        added = 0
+        removed = 0
+        for (const [path, text] of merged) {
+          const mine = new Set(itemKeys(path, text))
+          const theirs = new Set(itemKeys(path, remoteFiles.get(path) ?? null))
+          for (const key of mine) if (!theirs.has(key)) added++
+          for (const key of theirs) if (!mine.has(key)) removed++
+        }
+      }
 
       // A blocked push (pull-only machine, deletion guard) still applies the incoming changes: M never deletes a
       // file the remote did not delete or the person did not already delete, and every overwrite keeps a .history copy.
@@ -583,7 +673,7 @@ export async function runCycle(config: SyncConfig, givenPaths: SyncPaths, deps: 
       }
       let pushed: string | null = null
       if (changes.size > 0 && !blocked) {
-        const message = `sync: ${config.machine} +${result.added} -${result.removed}`
+        const message = `sync: ${config.machine} +${added} -${removed}`
         const commit = await buildCommit(remote, { parent: origin, dir, changes, machine: config.machine, message })
         try {
           await pushCommit(remote, commit)
@@ -599,7 +689,7 @@ export async function runCycle(config: SyncConfig, givenPaths: SyncPaths, deps: 
         await deps.hook?.("after-push")
       }
       rejectedPush = false
-      plan = { merged, full, noApply, local, commit: pushed ?? origin, pushed, added: result.added, removed: result.removed, ...(blocked ? { blocked } : {}) }
+      plan = { merged, full, noApply, local, commit: pushed ?? origin, pushed, added, removed, ...(blocked ? { blocked } : {}) }
       break
     }
 
