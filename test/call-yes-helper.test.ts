@@ -125,6 +125,7 @@ async function whole(mode: "session" | "butler", replies: string[] = [], options
   // --- the way between the app and the server
   let fault: Fault = "none"
   let faults = 0
+  let syncs = 0
   /** Only syncs that carry something the person said: those are the ones that matter. */
   const carries = (input: any): boolean => (input?.state?.delegations?.length ?? 0) > 0
   const host: DesktopHost = {
@@ -140,7 +141,9 @@ async function whole(mode: "session" | "butler", replies: string[] = [], options
         await run()
         return { ok: true, json: { output: out } }
       }
-      return { ok: true, json: { output: await run() } }
+      const output = await run()
+      if (method === "call.remote.sync") syncs++
+      return { ok: true, json: { output } }
     },
     request: async () => undefined,
     helperFile: async () => "/data/call-helper.mjs",
@@ -165,6 +168,14 @@ async function whole(mode: "session" | "butler", replies: string[] = [], options
   event({ type: "response.done", response: { status: "completed" } })
   sent.length = 0
 
+  /** Time goes by as it does for a window that is alive: never so much at once, without a sync, that the server takes it for gone. */
+  const pass = async (ms: number): Promise<void> => {
+    for (let left = ms; left > 0; left -= 5000) {
+      clock.now += Math.min(left, 5000)
+      const before = syncs
+      await until(() => syncs >= before + 2 || !call.active())
+    }
+  }
   let item = 0
   let said = 0
   let calls = 0
@@ -203,7 +214,7 @@ async function whole(mode: "session" | "butler", replies: string[] = [], options
       heard++
       speak(next)
       if (match?.test(next)) return next
-      clock.now += 5000
+      await pass(5000)
     }
     return ""
   }
@@ -211,12 +222,12 @@ async function whole(mode: "session" | "butler", replies: string[] = [], options
   await say("lanza los tests de siempre")
   if (!options.review) {
     await hear()
-    clock.now += 5000
+    await pass(5000)
   }
   return {
     say, hear, lines, log, prompts, clock, call,
     ask: (list: Ask[]) => void (permissions = list),
-    pass: (ms: number) => void (clock.now += ms),
+    pass,
     fail: (f: Fault) => ((fault = f), (faults = 0)),
     faults: () => faults,
     stop: async () => (call.stop(), await until(() => !call.active())),
@@ -229,19 +240,19 @@ console.log("which question a yes answers, mode session")
   r.ask([A])
   check("the question reaches the voice through the queue", (await r.hear(/ls -la/)) !== "", r.lines())
   r.ask([A, B])
-  r.pass(300)
+  await r.pass(300)
   await r.say("sí")
   check("a yes over its first words, with that session not on the screen, allows nothing", r.log.length === 0, r.log)
   check("the same question is said again", /ls -la.*¿Lo autorizo\?/.test(await r.hear(/ls -la/)), r.lines())
-  r.pass(5000)
+  await r.pass(5000)
   await r.say("sí, procede")
   check("the yes heard after it allows that one alone", (await until(() => r.log.length > 0)) && r.log.join() === "A:true", r.log)
   check("and is no request for the session", r.prompts.length === 1, r.prompts)
   check("then the other one is asked", (await r.hear(/git push/)) !== "", r.lines())
-  r.pass(5000)
+  await r.pass(5000)
   await r.say("vale, déjalo")
   check("a sentence that is no yes allows nothing and it is asked again", (await r.hear(/git push/)) !== "" && r.log.join() === "A:true", r.log)
-  r.pass(5000)
+  await r.pass(5000)
   await r.say("no")
   check("a no denies it", (await until(() => r.log.length > 1)) && r.log.join() === "A:true,B:false", r.log)
   check("hanging up ends the helper", await r.stop())
@@ -252,11 +263,11 @@ console.log("which question a yes answers, mode butler")
   const r = await whole("butler", [OPEN, '{"say":"Lo lanzo.","do":[{"type":"send","text":"Lanza los tests"}]}', ALLOW("B"), ALLOW("A")])
   r.ask([A, B])
   check("the dangerous one is asked first", (await r.hear(/git push/)) !== "", r.lines())
-  r.pass(5000)
+  await r.pass(5000)
   await r.say("sí, procede")
   check("its yes allows it alone", (await until(() => r.log.length > 0)) && r.log.join() === "B:true", r.log)
   check("then the other", (await r.hear(/ls -la/)) !== "", r.lines())
-  r.pass(5000)
+  await r.pass(5000)
   await r.say("dale")
   check("and its own yes allows it", (await until(() => r.log.length > 1)) && r.log.join() === "B:true,A:true", r.log)
   await r.stop()
@@ -267,7 +278,7 @@ console.log("what is on the screen")
   const seen = await whole("session", [], { showing: "ses_1" })
   seen.ask([A])
   await seen.hear(/ls -la/)
-  seen.pass(300)
+  await seen.pass(300)
   await tick(60)
   await seen.say("sí")
   check("the window shows the session that asks: a yes over the first words counts", (await until(() => seen.log.length > 0)) && seen.log.join() === "A:true", seen.log)
@@ -275,7 +286,7 @@ console.log("what is on the screen")
   const other = await whole("session", [], { showing: "ses_other" })
   other.ask([A])
   await other.hear(/ls -la/)
-  other.pass(300)
+  await other.pass(300)
   await tick(60)
   await other.say("sí")
   await tick(60)
@@ -288,7 +299,7 @@ for (const fault of ["lose-reply", "lose-request", "twice"] as const) {
   const r = await whole("session")
   r.ask([B])
   await r.hear(/git push/)
-  r.pass(5000)
+  await r.pass(5000)
   r.fail(fault)
   await r.say("sí, procede")
   check(`${fault}: the yes counts once, for that question`, (await until(() => r.log.length > 0)) && (await tick(80), r.log.join() === "B:true"), r.log)
@@ -306,7 +317,7 @@ for (const fault of ["lose-reply", "lose-request", "twice"] as const) {
   const r = await whole("session")
   r.ask([A])
   await r.hear(/ls -la/)
-  r.pass(5000)
+  await r.pass(5000)
   r.ask([])
   await tick(40)
   r.ask([B])
@@ -317,7 +328,7 @@ for (const fault of ["lose-reply", "lose-request", "twice"] as const) {
   const late = await whole("session")
   late.ask([A])
   await late.hear(/ls -la/)
-  late.pass(ASK_TTL_MS + 5000)
+  await late.pass(ASK_TTL_MS + 5000)
   await late.say("sí")
   check("a yes that comes after its minute is asked again, not granted", late.log.length === 0 && (await late.hear(/ls -la/)) !== "", late.log)
   await late.stop()
@@ -328,11 +339,11 @@ console.log("a risky order that apex holds back")
   const SAY = '{"say":"Eso borra la carpeta dist y todo lo que hay dentro. ¿Lo hago?"}'
   const h = await whole("butler", [OPEN, '{"say":"Voy.","do":[{"type":"send","text":"Borra la carpeta dist"}]}', SAY, '{"say":"","do":[{"type":"confirm","id":"h1"}]}', SAY], { showing: "ses_1", review: async () => ({ ok: false, reason: "no" }) })
   await h.hear(/Eso borra/)
-  h.pass(300)
+  await h.pass(300)
   await h.say("sí")
   check("it is on no screen: a yes over its first words sends nothing, also with the session in view", h.prompts.length === 0, h.prompts)
   check("and it is asked again", (await h.hear(/Eso borra/)) !== "", h.lines())
-  h.pass(5000)
+  await h.pass(5000)
   h.fail("lose-reply")
   await h.say("sí, hazlo")
   await until(() => h.prompts.length > 0)
