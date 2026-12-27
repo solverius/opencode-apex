@@ -471,7 +471,7 @@ export function registerAutomationsBridge(
       ensure: link.ensure,
       register: link.register,
       processEntry: () => mcpEntry({ directory, home: paths.home, endpoint: endpoint(), sources: link.sources }),
-      // A host without `ctx.mcp.reload` cannot refresh the entry; the watch then just keeps the one it has.
+      // A host without the MCP reload call cannot refresh the entry; the watch then just keeps the one it has.
       reload: async () => void (await Effect.runPromise(mcp.reload())),
       notify: link.notify,
       log: (text) => console.warn(`[apex.automations] ${text}`),
