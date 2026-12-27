@@ -91,12 +91,6 @@ interface EntryEdit {
   readonly key?: string[]
 }
 
-/** The speech and transcription models `voice.models` lists, by kind. */
-interface VoiceModels {
-  readonly speech: string[]
-  readonly transcription: string[]
-}
-
 /** The most models a picker lists: the catalog can hold hundreds. */
 const PICKER_MAX = 400
 /** How often an open page compares its rows with the files. */
@@ -162,7 +156,8 @@ export function attachSettings(ctx: WindowCtx): void {
   /** Staged values of keyed secrets, by `path\0key`. */
   const entries = new Map<string, EntryChange>()
   let entryEdit: EntryEdit | undefined
-  let voiceModels: VoiceModels | "loading" | "failed" | undefined
+  /** The speech models `voice.models` lists. */
+  let voiceModels: string[] | "loading" | "failed" | undefined
 
   const locale = (): Locale => localeOf(App.Locale())
   const say = (key: Word, vars: Record<string, string | number> = {}): string => word(locale(), key, vars)
@@ -252,18 +247,13 @@ export function attachSettings(ctx: WindowCtx): void {
   }
   let schemaRows: SettingRow[] = []
 
-  /** The speech and transcription models, asked once when a voice model row is opened. */
+  /** The speech models, asked once when a voice model row is opened. */
   async function loadVoiceModels(): Promise<void> {
     if (voiceModels !== undefined) return
     voiceModels = "loading"
     const reply = await rpc("voice.models")
     const list = Array.isArray(reply.models) ? (reply.models as { ref?: unknown; kind?: unknown }[]) : undefined
-    voiceModels = list
-      ? {
-          speech: list.filter((m) => m.kind === "speech").map((m) => String(m.ref)),
-          transcription: list.filter((m) => m.kind === "transcription").map((m) => String(m.ref)),
-        }
-      : "failed"
+    voiceModels = list ? list.filter((m) => m.kind === "speech").map((m) => String(m.ref)) : "failed"
     touch()
   }
 
@@ -446,8 +436,7 @@ export function attachSettings(ctx: WindowCtx): void {
     if (expanded.has(row.path)) expanded.delete(row.path)
     else {
       expanded.add(row.path)
-      const kind = VOICE_MODEL_KEYS[row.path]
-      if (kind) void loadVoiceModels()
+      if (VOICE_MODEL_KEYS.has(row.path)) void loadVoiceModels()
     }
     touch()
   }
@@ -766,7 +755,7 @@ export function attachSettings(ctx: WindowCtx): void {
       const problem = staged().invalid.get(row.path)
       if (kind === "model") inner.push(...pickerNodes(row, chatModels(), say("typeModel")))
       if (kind === "voice-model") {
-        const list = voiceModels && typeof voiceModels === "object" ? voiceModels[VOICE_MODEL_KEYS[row.path]!] : undefined
+        const list = Array.isArray(voiceModels) ? voiceModels : undefined
         inner.push(...pickerNodes(row, (list ?? []).map((ref) => ({ value: ref, label: ref })), say("typeVoiceModel"), voiceModels === "loading"))
       }
       if (kind === "json") inner.push(ui.text(say("jsonHint"), WEAK))

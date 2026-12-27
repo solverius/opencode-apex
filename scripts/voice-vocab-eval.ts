@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import data from "../test/fixtures/voice-vocab/data.json" with { type: "json" }
-import { keyOf, similarity, words } from "../core/hex-diff.js"
+import { keyOf, words } from "../core/voice/words.js"
 import { coldVocabulary } from "../core/voice-call-vocab.js"
 import { DEFAULT_MAYBE, DEFAULT_SURE, hintsFor, soundScore, type Hint } from "../core/voice/vocab.js"
 
@@ -124,6 +124,24 @@ export function measure(method: string, half: Split, find: Finder): Row {
 }
 
 const none: Finder = () => []
+/** The baseline: bigrams two words share (Dice), 0 to 1, with no idea of how they sound. */
+function similarity(a: string, b: string): number {
+  const x = keyOf(a).replace(/[^\p{L}\p{N}]/gu, "")
+  const y = keyOf(b).replace(/[^\p{L}\p{N}]/gu, "")
+  if (x === y) return 1
+  if (x.length < 2 || y.length < 2) return 0
+  const grams = (s: string): Map<string, number> => {
+    const map = new Map<string, number>()
+    for (let i = 0; i < s.length - 1; i++) map.set(s.slice(i, i + 2), (map.get(s.slice(i, i + 2)) ?? 0) + 1)
+    return map
+  }
+  const gx = grams(x)
+  const gy = grams(y)
+  let shared = 0
+  for (const [g, n] of gx) shared += Math.min(n, gy.get(g) ?? 0)
+  return (2 * shared) / (x.length - 1 + (y.length - 1))
+}
+
 export const letters = (threshold: number): Finder => (item, terms) => hintsFor(item.stt, terms, [], { sure: threshold, maybe: threshold, scorer: (h, t) => similarity(h, t) })
 export const sound = (sure: number, maybe: number): Finder => (item, terms) => hintsFor(item.stt, terms, [], { sure, maybe })
 

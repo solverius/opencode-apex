@@ -53,7 +53,7 @@ All keys: [CONFIG.md](CONFIG.md#all-settings). Workbench section: [CONFIG.md](CO
 ## Limits
 
 - The Models and Failures views are evidence, not a ranking: a few steps give a wide interval.
-- Proposals: apex produces only route proposals (from swarm metrics) and Hex vocabulary proposals today. Memory, prompt, user-file and maintenance proposals can exist, but nothing creates them yet except by hand.
+- Proposals: apex produces only route proposals (from swarm metrics) today. Memory, prompt, user-file and maintenance proposals can exist, but nothing creates them yet except by hand.
 - Nothing is applied alone unless `workbench.autonomy` is `unattended` (its own key, or the general [`autonomy`](AUTONOMY.md)).
 - Read-aloud and the voice call send text or audio to the provider you choose. Read-aloud asks first, once per session and model.
 - Recall embeddings download a model and ask first.
@@ -111,7 +111,7 @@ The first change to an entry stores its original text. Hand edits made outside a
 
 ## Proposals
 
-Changes that apex suggests are kept as proposals with their evidence and a diff. Kinds: memory, route order, prompt or agent-append text, your own files (AGENTS.md, skills), maintenance thresholds, and Hex vocabulary.
+Changes that apex suggests are kept as proposals with their evidence and a diff. Kinds: memory, route order, prompt or agent-append text, your own files (AGENTS.md, skills), and maintenance thresholds.
 
 `workbench.autonomy` caps every row:
 
@@ -127,13 +127,13 @@ Ceilings per kind:
 | --- | --- |
 | memory | unattended, within `workbench.unattendedDailyCap` |
 | route, prompt | unattended only with canary data and n ≥ 15; otherwise supervised |
-| user files, maintenance, Hex vocabulary | supervised (apex drafts, you apply) |
+| user files, maintenance | supervised (apex drafts, you apply) |
 
 Every apply stores a snapshot, so you can revert. Each applied change is watched for `workbench.watchDays`. A route change is compared with live attempts: once the promoted model has 15 closed attempts, a regression reverts an unattended apply automatically and marks a supervised one "revert proposed". Memory, prompt, user-file and maintenance changes have no live check: revert them from the Proposals tab. A memory change is not reverted over a later edit: the revert is refused with the reason, and you restore the version you want from the entry's history. An unattended apply or automatic revert leaves one quiet note in the newest root session of the project. The engine that decides and applies runs every 10 minutes.
 
 ## Voice (read-aloud)
 
-Needs `workbench.enabled` and `voice.enabled` (default `false`). Read-aloud is in the Desktop composer and in a message's menu. Dictation is not part of apex any more (2.4.42): use Hex, and [Hex tuning](HEX.md) to teach it your words. apex has no voice engine of its own: OpenCode holds the provider key, apex never sees it.
+Needs `workbench.enabled` and `voice.enabled` (default `false`). Read-aloud is in the Desktop composer and in a message's menu. Dictation is not part of apex any more (2.4.42): use Hex. apex has no voice engine of its own: OpenCode holds the provider key, apex never sees it.
 
 - **Read-aloud**: the icon in the composer's toolbar, or **Read whole message aloud** in a message's menu. `voice.tts.model` is a speech model (`providerID/modelID`, e.g. `openai/gpt-4o-mini-tts`). Unset: no read-aloud. A model you run yourself works once declared as an OpenCode provider ([CONFIG.md](CONFIG.md#self-hosted-speech-as-an-opencode-provider)). Code blocks are skipped; the text is redacted first. With text selected (Linux: `wl-paste`, `xclip` or `xsel`), the icon and **Read selection aloud** read only that. A pause/resume icon and a small drawer show progress; Stop aborts the requests in flight.
 - **Streaming**: `voice.tts.stream` (default `auto`, Linux) plays the read while it is being made; where that is not possible it falls back to part by part. See [CONFIG.md](CONFIG.md#streaming-read-aloud).

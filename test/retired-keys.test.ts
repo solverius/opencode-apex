@@ -23,9 +23,9 @@ const globalDir = join(root, "opencode")
 mkdirSync(globalDir, { recursive: true })
 const warnings: string[] = []
 console.warn = (...args: unknown[]) => void warnings.push(args.join(" "))
-const load = async (options: Record<string, unknown>, project = "project") => {
+const load = async (options: Record<string, unknown>, project = "project", env: Record<string, string> = {}) => {
   writeFileSync(join(globalDir, "opencode.json"), JSON.stringify({ plugins: [{ package: "opencode-apex", options }] }))
-  return (await loadApexConfig({ projectDir: join(root, project), home: root, configDir: root, env: {}, systemDir: null })).config
+  return (await loadApexConfig({ projectDir: join(root, project), home: root, configDir: root, env, systemDir: null })).config
 }
 const strip = (config: unknown, paths: string[]) => {
   const copy = structuredClone(config) as any
@@ -61,6 +61,29 @@ console.log("retired")
   await load({ plan: { minSteps: 9 } })
   check("a single key reads right", warnings[1]!.includes("plan.minSteps does nothing"))
   check("all are in RETIRED_CONFIG_KEYS", deadPaths.every((path) => RETIRED_CONFIG_KEYS.some((key) => path === key || path.startsWith(`${key}.`))))
+}
+
+console.log("Hex tuning (2.4.42)")
+{
+  // What a 2.4.41 config could hold, and what the module left in the state folder.
+  const HEX = { modules: { hexTuning: true }, hexTuning: { mode: "unsupervised", transcriber: "acme/whisper", model: ["acme/a", "acme/b"], minFailures: 4, maxAudioMinutesPerHour: 10, maxAudioMinutesPerDay: 60, extraSamples: "/samples", onBattery: true } }
+  const kept = join(root, "state", "opencode", "apex", "hex-tuning")
+  mkdirSync(kept, { recursive: true })
+  writeFileSync(join(kept, "state.json"), '{"version":1}')
+  resetSensitiveConfigWarnings()
+  warnings.length = 0
+  const env = { XDG_STATE_HOME: join(root, "state") }
+  const plain = await load({}, "project", env)
+  check("not written: no notice", warnings.length === 0, warnings)
+  const config = await load(HEX, "project", env)
+  check("the config loads and nothing else changes", strip(config, ["hexTuning", "modules.hexTuning"]) === strip(plain, ["hexTuning", "modules.hexTuning"]))
+  check("one notice names both keys, where the state is and that it can be deleted", warnings.length === 1 && warnings[0]!.includes("modules.hexTuning, hexTuning are retired") && warnings[0]!.includes(kept) && /you can delete it/.test(warnings[0]!) && /stay in Hex/.test(warnings[0]!), warnings)
+  await load(HEX, "other", env)
+  await load(HEX, "project", env)
+  check("once per process", warnings.length === 1, warnings)
+  check("the state is left as it was", readFileSync(join(kept, "state.json"), "utf8") === '{"version":1}')
+  await load({ modules: { hexTuning: false } }, "project", env)
+  check("the module key alone reads right", warnings.length === 2 && warnings[1]!.includes("modules.hexTuning is retired"), warnings)
 }
 
 console.log("old names")

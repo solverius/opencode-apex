@@ -449,14 +449,6 @@ export default Plugin.define({
         }))
       }
 
-      // Opt-in: teaches the Hex dictation app the person's vocabulary (hex-tuning.ts, docs/HEX.md). Loaded only when on.
-      if (validatedConfig.modules?.hexTuning ?? false) {
-        yield* isolate("hex tuning", Effect.gen(function* () {
-          const { register: registerHexTuning } = yield* Effect.promise(() => import("./hex-tuning.js"))
-          yield* registerHexTuning(ctx, validatedConfig.hexTuning)
-        }))
-      }
-
       // ANTES del advisor, y el orden es funcional, no estético: el host recorre
       // los hooks de `permission.evaluate` en orden de registro sobre el mismo
       // evento, y el advisor solo juzga lo que siga en "ask". Con el guard

@@ -744,7 +744,7 @@ export function fieldKindOf(row: SettingRow, scope: SettingsScope): FieldKind {
   if (row.type === "enum" || UNION_CHOICES[row.path]) return "select"
   if (row.type === "number") return "number"
   if (CHAT_MODEL_KEYS.has(row.path)) return "model"
-  if (VOICE_MODEL_KEYS[row.path]) return "voice-model"
+  if (VOICE_MODEL_KEYS.has(row.path)) return "voice-model"
   if (JSON_KEYS.has(row.path) || row.type === "record") return "json"
   if (row.type === "array") return "list"
   if (LONG_TEXT_KEYS.has(row.path)) return "long"

@@ -12,6 +12,7 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from "jsonc
 import { dirname, join, resolve } from "node:path"
 import { createHash } from "node:crypto"
 import { signatureOf } from "./loaded-config.js"
+import { stateDirectory } from "./server-endpoint.js"
 import { AUTONOMY_LEVELS, type AutonomyLevel } from "./autonomy-table.js"
 import { APEX_LAYER_FILE, configLeaves, isProjectless, personalProjectFile, repoConfigHash } from "./project-config.js"
 
@@ -196,7 +197,8 @@ export interface ApexConfig {
   idleCompact: z.infer<typeof idleCompactConfigSchema>
   shell: z.infer<typeof shellConfigSchema>
   memorySync: z.infer<typeof memorySyncConfigSchema>
-  hexTuning: z.infer<typeof hexTuningConfigSchema>
+  /** Retired (2.4.42): accepted, never read. */
+  hexTuning?: Record<string, unknown>
   hostFlags: z.infer<typeof hostFlagsConfigSchema>
   memory: z.infer<typeof memoryConfigSchema>
   notes?: z.infer<typeof notesConfigSchema>
@@ -809,32 +811,6 @@ const memorySyncConfigSchema = z.object({
   machine: z.string().min(1).max(64).optional(),
 })
 
-// Hex tuning (2.4.38, docs/HEX.md). Off by default (`modules.hexTuning`). Global config only: it reads the person's dictations and sends
-// doubtful phrases to the model of its agent and short clips to the transcription model named in `transcriber`. With no `transcriber` it does nothing.
-const hexTuningConfigSchema = z.object({
-  // supervised: each proposal waits for the person. unsupervised: applies what passes every check and undoes it if the figures drop.
-  mode: z.enum(["supervised", "unsupervised"]).default("supervised"),
-  // providerID/modelID of the model that transcribes the clips again (OpenCode holds its key). Empty: the module does nothing.
-  transcriber: z.string().default(""),
-  // doubtful (2.4.42): a filter on this machine reads each dictation and only the doubtful ones are sent. all: every short clip, as before.
-  filter: z.enum(["doubtful", "all"]).default("doubtful"),
-  // The hidden agent (`model`) reads the TEXT of the doubtful phrases, secrets redacted, before any audio is sent. false: no text goes to it.
-  filterModel: z.boolean().default(true),
-  // Share of the dictations that look right that is sent anyway, chosen at random: finds mistakes that make sense. 0: none.
-  samplePercent: z.number().min(0).max(100).default(5),
-  // The model of the hidden `apex-hex` agent: `tier:fast`, a providerID/modelID, or a list in order.
-  model: z.union([z.string(), z.array(z.string())]).default("tier:fast"),
-  // A term is learned only after it failed in this many different recordings.
-  minFailures: z.number().int().min(2).max(50).default(3),
-  // Each request counts at least 10 s. The defaults sit under the free Groq plan (30 minutes of audio per hour and model).
-  maxAudioMinutesPerHour: z.number().min(1).max(600).default(20),
-  maxAudioMinutesPerDay: z.number().min(1).max(5000).default(120),
-  // Optional extra folder of samples: `*.jsonl` lines {t, file, dur_s, text} next to their WAV files (the voice call's recordings).
-  extraSamples: z.string().default(""),
-  // Allow the work while the computer runs on battery (Linux only; elsewhere it cannot tell).
-  onBattery: z.boolean().default(false),
-})
-
 // Host flags (2.4.42, docs/HOST-FLAGS.md): apex proposes or writes OpenCode's `experimental.*` flags in the person's global opencode.json.
 // Global config only (it writes a file outside apex's own). off: nothing is read or written. suggest: shows the differences, writes on
 // /apex-flags apply. manage: applies by itself when no session works, never over a flag the person wrote.
@@ -1270,7 +1246,8 @@ export const apexConfigSchema = z.object({
   idleCompact: idleCompactConfigSchema.default(() => idleCompactConfigSchema.parse({})),
   shell: shellConfigSchema.default(() => shellConfigSchema.parse({})),
   memorySync: memorySyncConfigSchema.default(() => memorySyncConfigSchema.parse({})),
-  hexTuning: hexTuningConfigSchema.default(() => hexTuningConfigSchema.parse({})),
+  // Retired (2.4.42): apex no longer tunes Hex. Whatever it holds is accepted so old configs load; nothing reads it (one warning, hexTuningNotice).
+  hexTuning: z.record(z.string(), z.unknown()).optional(),
   hostFlags: hostFlagsConfigSchema.default(() => hostFlagsConfigSchema.parse({})),
   memory: memoryConfigSchema.default(() => memoryConfigSchema.parse({})),
   notes: notesConfigSchema.default(() => notesConfigSchema.parse({})),
@@ -1308,7 +1285,7 @@ export const apexConfigSchema = z.object({
       idleCompact: z.boolean().optional(),
       // Off by default: syncs the wiki with a git repo (`memorySync`, docs/MEMORY-SYNC.md). Sensitive.
       memorySync: z.boolean().optional(),
-      // Off by default: learns vocabulary for the Hex dictation app from its saved recordings (`hexTuning`, docs/HEX.md). Sensitive.
+      // Retired (2.4.42), like `hexTuning`: accepted, does nothing.
       hexTuning: z.boolean().optional(),
       // Activado por defecto desde 2.0 (index.ts): lista de tareas del plan, mantenida por apex (plan.ts). `false` lo apaga.
       plan: z.boolean().optional(),
@@ -1673,8 +1650,6 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "modules.browser",
   // Memory leaves the machine and synced orders become standing instructions everywhere (docs/MEMORY-SYNC.md)
   "modules.memorySync",
-  // Dictations are private: the module reads them, sends doubtful phrases to hexTuning.model and short clips to hexTuning.transcriber (docs/HEX.md)
-  "modules.hexTuning",
   // Whole blocks
   "redact",
   "cred",
@@ -1683,7 +1658,6 @@ export const SENSITIVE_CONFIG_PATHS: readonly string[] = [
   "grants",
   "extras",
   "memorySync",
-  "hexTuning",
   // Writes OpenCode's own config file (docs/HOST-FLAGS.md): a repository must never turn it on
   "hostFlags",
   // Memory sources and stores (2.4.16): paths apex reads and where memory lives. Global or personal config only.
@@ -2263,7 +2237,7 @@ export async function loadApexConfig(input: {
   let config: ApexConfig
   if (parsed) {
     config = parsed
-    for (const message of legacyWarnings(merged)) warnLegacyOnce(message)
+    for (const message of [...legacyWarnings(merged), ...hexTuningNotice(merged, stateDirectory(input.env ?? process.env, input.home))]) warnLegacyOnce(message)
   } else {
     // Last resort: the trusted sensitive values alone; the schema defaults if they do not validate either.
     const trustedOnly = apexConfigSchema.safeParse(trusted)
@@ -2403,6 +2377,8 @@ export const RETIRED_CONFIG_KEYS: readonly string[] = [
   "tour.demos.cred",
   "modules.browser",
   "extras.credentialUse",
+  "modules.hexTuning",
+  "hexTuning",
 ]
 
 /** Retired keys with nothing to say but that they do nothing (2.4.42): one warning names the ones that are written. */
@@ -2438,6 +2414,16 @@ function retiredVoiceKeys(voice: { stt?: Record<string, unknown>; tts?: Record<s
     for (const key of RETIRED_TTS_KEYS) if (tts[key] !== undefined) out.push(`voice.tts.${key}`)
   }
   return out
+}
+
+/** 2.4.42: apex no longer tunes Hex. What the retired module left is the person's: the notice says where it is; nothing touches it. Pure. */
+function hexTuningNotice(merged: Record<string, unknown>, stateDir: string): string[] {
+  const written = ["modules.hexTuning", "hexTuning"].filter((key) => valueAt(merged, key.split(".")) !== undefined)
+  if (written.length === 0) return []
+  return [
+    `[apex] ${written.join(", ")} ${written.length === 1 ? "is" : "are"} retired (2.4.42) and ignored: apex no longer tunes Hex. The words Hex already learned stay in Hex. ` +
+      `What apex kept about it is in ${join(stateDir, "apex", "hex-tuning")}: nothing reads it and you can delete it (a restore.json there means a change was cut short: it holds Hex's word list from before).`,
+  ]
 }
 
 /** Warnings for obsolete keys in a merged config. Pure: the caller logs them. */
@@ -2484,7 +2470,7 @@ function legacyWarnings(merged: Record<string, unknown>): string[] {
   const retired = retiredVoiceKeys(voice)
   const dictation = retired.filter((key) => key.startsWith("voice.stt.") || key === "voice.maxSeconds")
   if (dictation.length > 0) {
-    warnings.push(`[apex] voice: ${dictation.join(", ")} ${dictation.length === 1 ? "is" : "are"} retired (2.4.42) and ignored: apex no longer dictates. Use Hex for dictation (docs/HEX.md).`)
+    warnings.push(`[apex] voice: ${dictation.join(", ")} ${dictation.length === 1 ? "is" : "are"} retired (2.4.42) and ignored: apex no longer dictates. Use Hex for dictation.`)
   }
   const speech = retired.filter((key) => !dictation.includes(key))
   if (speech.length > 0) {

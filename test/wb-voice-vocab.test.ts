@@ -7,6 +7,11 @@ import { coldExtraction, milliseconds, notTheTerm, pairs, split, table, tune } f
 import { apexConfigSchema } from "../core/config.js"
 import { DEFAULT_MAYBE, DEFAULT_SURE, hintLines, hintsFor, isCommon, rankTerms, refreshTerms, safeTerm, soundKey, soundScore, VOCAB_CHARS, VOCAB_MAX } from "../core/voice/vocab.js"
 import { coldVocabulary } from "../core/voice-call-vocab.js"
+import { knownTerms } from "../core/voice/known-terms.js"
+import { isOrdinary, keyOf, words } from "../core/voice/words.js"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 let passed = 0
 let failed = 0
@@ -16,6 +21,22 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
     failed++
     console.log(`  ✗ ${name}`, detail ?? "")
   }
+}
+
+console.log("words and known terms")
+check("case, accents and punctuation do not count", keyOf("Está aquí, hoy.") === keyOf("esta AQUI hoy") && words("¿Qué tal?").join() === "qué,tal")
+check("everyday words, with or without accent", isOrdinary("también") && isOrdinary("the") && !isOrdinary("acmeco"))
+{
+  const root = mkdtempSync(join(tmpdir(), "apex-known-"))
+  const proj = join(root, "my-bifrost-gateway")
+  mkdirSync(join(proj, ".git"), { recursive: true })
+  writeFileSync(join(proj, ".git", "config"), '[remote "origin"]\n\turl = git@github.com:acme/acmeco-web.git\n')
+  writeFileSync(join(proj, "package.json"), JSON.stringify({ dependencies: { "@acme/zodiac": "1", react: "1", the: "1" } }))
+  writeFileSync(join(proj, "pyproject.toml"), '[project]\ndependencies = [\n  "fastapi>=0.1",\n  "httpx",\n]\n')
+  const known = knownTerms([proj])
+  check("folder, remote and dependency names", ["my bifrost gateway", "acmeco web", "zodiac", "react", "fastapi", "httpx"].every((k) => known.has(k)), [...known.keys()])
+  check("plain words are left out", !known.has("the"))
+  rmSync(root, { recursive: true, force: true })
 }
 
 console.log("what may be a term")

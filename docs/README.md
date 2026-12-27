@@ -47,7 +47,6 @@ Start with the [README](../README.md) for what apex is and how to install it. Th
 
 **Use voice**
 - read-aloud and phone-style calls: [WORKBENCH.md, voice](WORKBENCH.md#voice-read-aloud);
-- teach the Hex dictation app your names: [HEX.md](HEX.md).
 
 **Extend or tune OpenCode**
 - set or switch off OpenCode's experimental flags: [HOST-FLAGS.md](HOST-FLAGS.md);

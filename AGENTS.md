@@ -105,7 +105,7 @@ To try a checkout, point OpenCode at the directory: `{ "plugins": [{ "package": 
 
 ## Commits and pull requests
 
-- English, imperative, in the style of the history: `feat(hex): …`, `fix(redact): …`, `docs: …`, `test: …`. One logical change per commit, small.
+- English, imperative, in the style of the history: `feat(voice): …`, `fix(redact): …`, `docs: …`, `test: …`. One logical change per commit, small.
 - A change to behaviour comes with its test, its documentation and an entry in `CHANGELOG.md` under `[Unreleased]`.
 - Do not commit secrets, local paths, host names, or real names and data in examples, tests or screenshots.
 - Agents: never push, open a pull request or publish unless the person asked for it in this conversation.

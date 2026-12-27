@@ -7,7 +7,7 @@
  * VOCAB_CHARS = 600 characters; the hot list may grow to HOT_MAX = 32 with what the call itself brings.
  */
 
-import { isOrdinary, keyOf, words } from "../hex-diff.js"
+import { isOrdinary, keyOf, words } from "./words.js"
 
 export const VOCAB_MAX = 24
 export const HOT_MAX = 32
@@ -17,7 +17,7 @@ export const TERM_MAX = 40
 /** At least this long between two `session.update` that change the vocabulary. */
 export const HOT_EVERY_MS = 20_000
 
-/** Everyday words the stop list of the Hex tuner does not have. A heard word of this list is never corrected without a hint from a person or a session. */
+/** Everyday words the list of core/voice/words.ts does not have. A heard word of this list is never corrected without a hint from a person or a session. */
 const COMMON = new Set(
   (
     "llama llamas llamada llamar nivel niveles nuevo nueva archivo archivos carpeta proyecto sesion sesiones codigo prueba pruebas ahora luego " +
@@ -207,7 +207,6 @@ const lettersOf = (text: string): string => bare(text).replace(/[^a-z0-9]/g, "")
 
 /**
  * How alike two words SOUND, 0 to 1, from their text: the weighted distance of their sound keys (70 %) and the plain letters (30 %).
- * Not `similarity()` of the Hex tuner (letter pairs), which stays as it is for Hex.
  */
 export function soundScore(heard: string, term: string): number {
   const a = lettersOf(heard)

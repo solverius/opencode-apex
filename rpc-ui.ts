@@ -358,7 +358,7 @@ export const UI_RPC_DEFINITION = {
     "voice.streamState": { input: ANY, output: ANY },
     /** `{ readID }` → `{ stopped }`: ends a model read and aborts its requests. */
     "voice.stop": { input: ANY, output: ANY },
-    /** `{ directory? }` → `{ models: [{ ref: "providerID/modelID", name, kind: "speech" | "transcription" }] }`: the voice models OpenCode lists (for voice.tts.model and hexTuning.transcriber). */
+    /** `{ directory? }` → `{ models: [{ ref: "providerID/modelID", name, kind: "speech" }] }`: the voice models OpenCode lists (for voice.tts.model). */
     "voice.models": { input: ANY, output: ANY },
     /** Voice call (core/wb-voice-call-rpc.ts). `{}` → `{ enabled, available, name?, protocol?, code?, error? }`. */
     "call.status": { input: ANY, output: ANY },

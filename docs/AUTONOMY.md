@@ -35,7 +35,6 @@ What each level means for each function (`core/autonomy-table.ts` holds the tabl
 | `maintenance.stuck.mode` ([stuck sessions](WORKBENCH.md#stuck-sessions)) | `shadow` | `supervised` | `unattended` |
 | `maintenance.stuck.gate` | `earned` | `earned` | `earned` |
 | `advisor.learn.autoApply` ([learning](ADVISOR.md#learning)) | `off` | `off` | `wiki` |
-| `hexTuning.mode` ([Hex tuning](HEX.md)) | `supervised` | `supervised` | not changed (`unsupervised` needs its own key) |
 | `hostFlags.mode` ([OpenCode flags](HOST-FLAGS.md)) | not changed | not changed | not changed (`manage` needs its own key) |
 
 - **A function's own key always wins**, even one written in the global file against an `autonomy` in the personal one. To let the general level decide, remove the function's key.
@@ -45,7 +44,7 @@ What each level means for each function (`core/autonomy-table.ts` holds the tabl
 
 - **It turns nothing on.** A module or function that is off stays off; the page marks it.
 - **It gives agents no permission.** The advisor, the guard, the grants and the swarm's permissions are not part of it.
-- **Two functions need their own key to act alone:** `hexTuning` sends clips of your dictations to a model, and `hostFlags` writes your `opencode.json` (its key is also its switch).
+- **One function needs its own key to act alone:** `hostFlags` writes your `opencode.json` (its key is also its switch).
 - **The safeguards stay:** the daily cap and ceilings of the proposals, and the gate of the stuck-session watcher, which with `earned` acts alone only after enough detections you reviewed. Only its own key opens it.
 - **A repository can never set it**, nor any key of the table.
 
