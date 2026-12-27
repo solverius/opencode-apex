@@ -64,8 +64,17 @@ const find = (n: unknown, pred: (n: Node) => boolean, out: Node[] = []): Node[] 
   return out
 }
 
+/** A helper that starts and stays until it is told to go. */
+function working(helper: { written: string[]; emit: (event: Record<string, unknown>) => void }) {
+  let alive = true
+  let out: (stream: string, text: string) => void = () => {}
+  helper.emit = (event) => out("stdout", `${JSON.stringify(event)}\n`)
+  setTimeout(() => helper.emit({ ev: "started" }), 5)
+  return { Write: (text: string, close?: boolean) => (helper.written.push(text), close && (alive = false), true), Kill: () => void (alive = false), Running: () => alive, Output: { Connect: (f: typeof out) => void (out = f) }, Exited: { Connect() {} } }
+}
+
 interface FakeServer { key: string; name: string; state: string; isLocal: boolean; apex: boolean }
-function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; locale?: string; current?: string } = {}) {
+function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; confirm?: boolean; greeting?: boolean; remote?: Record<string, unknown>; state?: () => Record<string, unknown>; files?: Map<string, string>; helper?: { written: string[]; emit: (event: Record<string, unknown>) => void }; writeOk?: boolean; crossServer?: Record<string, boolean>; locale?: string; current?: string } = {}) {
   const servers: FakeServer[] = over.servers ?? [
     { key: "local", name: "Mi PC", state: "ready", isLocal: true, apex: true },
     { key: "http://workshop:4096", name: "workshop", state: "ready", isLocal: false, apex: true },
@@ -80,15 +89,17 @@ function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; 
   const rpcs: Array<{ server?: string; method: string; input: unknown }> = []
   const toasts: string[] = []
   const slots: Array<{ id: string; at: string; render: (view: unknown, props: Record<string, unknown>) => unknown }> = []
-  const started: Array<{ program: string }> = []
+  const started: Array<{ program: string; args: string[]; stdin: string }> = []
+  const files = over.files ?? new Map<string, string>()
   const Server = {
     async RpcAsync(_id: string, method: string, input: unknown, options?: { server?: string }) {
       rpcs.push({ server: options?.server, method, input })
       const key = options?.server ?? current
       const s = servers.find((x) => x.key === key)
       if (!s || !s.apex) return { ok: false, status: 404, text: "" }
-      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", desktop: true, confirm: over.confirm === true, greeting: true, crossServer: true } } }
-      if (method === "call.remote.start") return { ok: true, status: 200, text: "", json: { output: { error: "stop here", code: "off" } } }
+      if (method === "call.status") return { ok: true, status: 200, text: "", json: { output: { enabled: true, available: true, name: "Fake", protocol: "openai-realtime", mode: "butler", desktop: true, confirm: over.confirm === true, greeting: over.greeting !== false, crossServer: over.crossServer?.[key] !== false } } }
+      if (method === "call.remote.start") return { ok: true, status: 200, text: "", json: { output: over.remote ?? { error: "stop here", code: "off" } } }
+      if (method === "call.state" && over.state) return { ok: true, status: 200, text: "", json: { output: over.state() } }
       return { ok: true, status: 200, text: "", json: { output: { ok: true } } }
     },
     async RequestAsync() { return { ok: true, status: 200, text: "" } },
@@ -99,11 +110,11 @@ function world(over: { servers?: FakeServer[]; route?: Record<string, unknown>; 
     AddSlot: (slot: (typeof slots)[number]) => void slots.push(slot),
     GetService(name: string) {
       switch (name) {
-        case "App": return { Locale: () => over.locale ?? "es", Route: () => route, RouteChanged: routeChanged, LocaleChanged: localeChanged, PluginDataDir: () => "/data", WriteDataFileAsync: async () => ({ ok: true }) }
+        case "App": return { Locale: () => over.locale ?? "es", Route: () => route, RouteChanged: routeChanged, LocaleChanged: localeChanged, PluginDataDir: () => "/data", WriteDataFileAsync: async (name: string, text: string) => (over.writeOk === false ? { ok: false, error: "refused" } : (files.set(name, text), { ok: true })), ReadDataFileAsync: async (name: string) => files.get(name) ?? null, ListDataDirAsync: async () => [...files.keys()].map((name) => ({ name, path: name, dir: false })), DeleteDataFileAsync: async (name: string) => files.delete(name) }
         case "Server": return Server
         case "Servers": return { List: () => servers, Current: () => current, Endpoint: (k: string) => ({ key: k, url: k, sameMachine: k === "local" }), Changed: serversChanged }
         case "Toast": return { Info: (title: string, d?: string) => void toasts.push(`${title}|${d ?? ""}`), Error: () => ({}) }
-        case "Process": return { Spawn: (spec: { program: string }) => (started.push(spec), { Write: () => false, Kill() {}, Running: () => false, Output: { Connect() {} }, Exited: { Connect(f: (e: unknown) => void) { setTimeout(() => f({ error: "no", timedOut: false, killed: false }), 1) } } }) }
+        case "Process": return { Spawn: (spec: { program: string; args: string[]; stdin: string }) => (started.push(spec), over.helper ? working(over.helper) : { Write: () => false, Kill() {}, Running: () => false, Output: { Connect() {} }, Exited: { Connect(f: (e: unknown) => void) { setTimeout(() => f({ error: "no", timedOut: false, killed: false }), 1) } } }) }
         case "Sessions": return { Get: () => ({ title: "Fix login" }) }
         case "Secrets": return { Available: () => false }
         default: return {}
@@ -151,7 +162,7 @@ console.log("a call goes where the person is looking")
   presser(w)()
   check("the butler of the session's server is asked for the call, with the session", await until(() => w.rpcs.some((r) => r.method === "call.remote.start")), w.rpcs.map((r) => `${r.server}:${r.method}`))
   const start = w.rpcs.find((r) => r.method === "call.remote.start")!
-  check("it is that server (workshop), in the window's language, with the session on screen and the other servers listed", start.server === "http://workshop:4096" && (start.input as { lang: string; sessionID: string; mode: string }).lang === "es" && (start.input as { sessionID: string }).sessionID === "ses_1" && (start.input as { servers: unknown[] }).servers.length === 3, start)
+  check("it is that server (workshop), in the window's language, with the session on screen and the other two servers listed", start.server === "http://workshop:4096" && (start.input as { lang: string; sessionID: string; mode: string }).lang === "es" && (start.input as { sessionID: string }).sessionID === "ses_1" && (start.input as { servers: unknown[] }).servers.length === 2, start)
   check("the server's refusal is shown in the drawer, in words", await until(() => textOf(w.draw()).includes("llamada") || textOf(w.draw()).length > 0), textOf(w.draw()))
 }
 
@@ -162,7 +173,8 @@ console.log("a server without apex, and a server that is down")
   presser(w)()
   await until(() => w.rpcs.some((r) => r.method === "call.remote.start"))
   const start = w.rpcs.find((r) => r.method === "call.remote.start")!
-  check("the local butler hosts it, and the session of the bare server is its origin through the app", start.server === "local" && (start.input as { originServer: string }).originServer === "http://bare:4096", start)
+  const told = start.input as { originServer: string; servers: Array<{ key: string; name: string }> }
+  check("the local butler hosts it, and the session of the bare server is its origin through the app, by a name that is no address", start.server === "local" && told.originServer === told.servers.find((s) => s.name === "bare")?.key && !JSON.stringify(told).includes("http://"), start)
   const down = world()
   await until(() => down.icon() !== null)
   down.servers[1]!.state = "failed"
@@ -211,6 +223,71 @@ console.log("the shortcut and the notices")
   check("one for this window is answered at once and starts the call", await until(() => w.rpcs.some((r) => r.method === "call.route" && (r.input as { ack?: string }).ack === "n7")) && (await until(() => w.rpcs.some((r) => r.method === "call.remote.start"))), w.rpcs.map((r) => r.method))
   w.event("rpc.apex-ui.call.session-done", { data: { sessionID: "s", title: "Fix login" } })
   check("a session the butler made ending is a toast, in the language", w.toasts[0] === "Sesión terminada|Fix login", w.toasts)
+}
+
+console.log("the helper's file")
+const HELPER = { ok: true, call: "c1", helper: { credential: "temporary", config: {}, context: {}, target: { protocol: "openai-realtime", model: "m", url: "wss://voice.example/v1/realtime", authorization: "Bearer ek" } } }
+const sourceModule = "../gui/call-helper-source"
+const { HELPER_HASH, HELPER_SOURCE } = (await import(sourceModule)) as { HELPER_HASH: string; HELPER_SOURCE: string }
+const NAME = `call-helper-${HELPER_HASH}.mjs`
+{
+  const files = new Map([[NAME, "somebody else's program"], ["call-helper-0123456789abcdef.mjs", "an older version"], ["notes.txt", "mine"]])
+  const w = world({ remote: HELPER, files })
+  await until(() => w.icon() !== null)
+  presser(w)()
+  await until(() => w.started.length > 0)
+  check("another program left in its place is not run: it is written again first", w.started[0]?.args.at(-1) === `/data/${NAME}` && files.get(NAME) === HELPER_SOURCE, w.started[0]?.args)
+  await wait(20)
+  check("helpers of older versions go, nothing else does", [...files.keys()].sort().join() === [NAME, "notes.txt"].sort().join(), [...files.keys()])
+  const refused = world({ remote: HELPER, writeOk: false, files: new Map([[NAME, "somebody else's program"]]) })
+  await until(() => refused.icon() !== null)
+  presser(refused)()
+  check("a file that cannot be written is not run, whatever is there", (await until(() => textOf(refused.draw()).includes("ayudante"))) && refused.started.length === 0, { started: refused.started.length, text: textOf(refused.draw()) })
+}
+
+const LISTENING = { phase: "listening", muted: false, elapsedMs: 1, heard: "", said: "", model: "M" }
+console.log("presses")
+{
+  const quiet = world({ remote: HELPER, confirm: true, greeting: false })
+  await until(() => quiet.icon() !== null)
+  presser(quiet)()
+  await until(() => textOf(quiet.draw()).includes("Llamar al mayordomo"))
+  ;(find(quiet.draw(), (n) => n.kind === "button" && String(n.props.text) === "Llamar")[0]!.props.onPress as () => void)()
+  await until(() => quiet.started.length > 0)
+  check("confirmed with the greeting off: no greeting", quiet.started[0] !== undefined && !quiet.started[0].stdin.includes("greeting"), quiet.started[0]?.stdin.slice(0, 200))
+}
+{
+  const helper = { written: [] as string[], emit: (_event: Record<string, unknown>) => {} }
+  let live = false
+  const w = world({ remote: HELPER, helper, state: () => (live ? { active: true, sessionID: "ses_1", snapshot: LISTENING } : { active: false, snapshot: null, sessionID: "" }) })
+  await until(() => w.icon() !== null)
+  const press = presser(w)
+  press()
+  press()
+  await until(() => w.started.length > 0)
+  await wait(100)
+  helper.emit({ ev: "state", snapshot: LISTENING, delegations: [] })
+  check("two quick presses are one call, and no error over it", w.started.length === 1 && textOf(w.draw()).includes("Escuchando"), textOf(w.draw()))
+  press()
+  check("the next one hangs that call up, on the helper", await until(() => helper.written.join("").includes('"stop"')), helper.written)
+  helper.emit({ ev: "state", snapshot: { ...LISTENING, phase: "ended" }, delegations: [] })
+  await wait(50)
+  // Then one started elsewhere (the shortcut with the daemon) is picked up.
+  live = true
+  w.event("rpc.apex-ui.call.changed", {})
+  await until(() => textOf(w.draw()).includes("Escuchando"))
+  w.rpcs.length = 0
+  press()
+  check("a call picked up after one of its own is hung up on the server, not on a helper that is gone", await until(() => w.rpcs.some((r) => r.method === "call.stop")), w.rpcs.map((r) => r.method))
+}
+
+console.log("other servers, when this computer says no")
+{
+  const w = world({ remote: HELPER, crossServer: { local: false }, route: { kind: "session", server: "http://bare:4096", sessionId: "ses_b", directory: "/b" }, current: "http://bare:4096" })
+  await until(() => w.icon() !== null)
+  presser(w)()
+  await until(() => w.rpcs.some((r) => r.method === "call.remote.start"))
+  check("voice.call.crossServer off in the local apex counts for every server", (w.rpcs.find((r) => r.method === "call.remote.start")!.input as { sessionID?: string }).sessionID === undefined, w.rpcs.find((r) => r.method === "call.remote.start"))
 }
 
 console.log(`\n${passed} ✓ · ${failed} ✗`)
