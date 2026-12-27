@@ -12,6 +12,7 @@
  * (`dist/call-helper.mjs`, built from `daemon/call-helper-main.ts`) to its own data folder and runs it.
  */
 
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { createCallManager, liveSocket, pulseAudio, type CallAudio, type CallDeps, type CallManager, type CallSocket, type SocketHandlers, type StateReply } from "./call.js"
 import type { CallTarget } from "../core/voice/call-config.js"
 import { eventLine, lineSplitter, parseCommand, type HelperCommand, type HelperEvent, type HelperStart } from "../core/voice/helper-protocol.js"
@@ -26,6 +27,8 @@ export interface HelperIo {
 export interface HelperDeps {
   readonly audio?: () => CallAudio
   readonly socket?: (target: CallTarget, handlers: SocketHandlers) => CallSocket
+  /** One call per computer: takes the place, or null when another helper has it. Undefined: not looked at. */
+  readonly lock?: () => Promise<(() => void) | null>
   readonly now?: () => number
   readonly sleep?: (ms: number) => Promise<void>
   /** How often the state is read and sent (default 250 ms). */
@@ -43,9 +46,67 @@ const same = (a: StateReply, b: StateReply | undefined): boolean => !!b && a.del
 /** Reads lines from a byte or text stream (stdin). */
 export async function* linesOf(stream: AsyncIterable<Uint8Array | string>): AsyncGenerator<string> {
   const split = lineSplitter()
-  for await (const chunk of stream) yield* split.push(chunk)
+  try {
+    for await (const chunk of stream) yield* split.push(chunk)
+  } catch {
+    // The window went away in the middle: the same as a closed input.
+  }
   const rest = split.rest().trim()
   if (rest !== "") yield rest
+}
+
+const LOCK_WAIT_MS = 4000
+
+/**
+ * The one call of this computer (two windows, or two servers, would each open the microphone): a file with the process's id. One left by a
+ * process that was killed is taken over; a call that is just closing is waited for. A folder that cannot be written does not stop the call.
+ */
+export async function helperLock(file: string, sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)), waitMs = LOCK_WAIT_MS): Promise<(() => void) | null> {
+  const alive = (pid: number): boolean => {
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return false
+    }
+    try {
+      // The number may belong to another program by now.
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("call-helper")
+    } catch {
+      return true
+    }
+  }
+  for (let waited = 0; ; waited += 100) {
+    try {
+      writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 })
+      return () => {
+        try {
+          if (readFileSync(file, "utf8") === String(process.pid)) unlinkSync(file)
+        } catch {
+          // gone
+        }
+      }
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EEXIST") return () => {}
+    }
+    let holder = ""
+    try {
+      holder = readFileSync(file, "utf8")
+    } catch {
+      continue
+    }
+    // Empty: another helper is writing it this very moment, or died doing it.
+    if (!(holder === "" ? waited < 1000 : alive(Number(holder)))) {
+      try {
+        unlinkSync(file)
+      } catch {
+        // another one took it over
+      }
+      continue
+    }
+    if (waited >= waitMs) return null
+    await sleep(100)
+  }
 }
 
 export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<number> {
@@ -140,7 +201,15 @@ export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<nu
   }
 
   let pumping: Promise<void> | undefined
-  for await (const line of io.input) {
+  let unlock: (() => void) | undefined
+  let finished!: () => void
+  /** The call is over: the helper goes, also when the window keeps its input open. */
+  const callOver = new Promise<{ done: true; value: undefined }>((done) => (finished = () => done({ done: true, value: undefined })))
+  const lines = io.input[Symbol.asyncIterator]()
+  for (;;) {
+    const next = await Promise.race([lines.next(), callOver])
+    if (next.done) break
+    const line = next.value
     const command = parseCommand(line)
     if (!command) continue
     if (command.op === "start") {
@@ -153,6 +222,15 @@ export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<nu
         emit({ ev: "failed", code: "runtime", error: "This runtime has no WebSocket: use Node 22 or newer, or Bun." })
         over = true
         break
+      }
+      if (deps.lock) {
+        const got = await deps.lock()
+        if (!got) {
+          emit({ ev: "failed", code: "in-call", error: "Another call is running on this computer." })
+          over = true
+          break
+        }
+        unlock = got
       }
       manager = createCallManager({
         config: async () => command.config,
@@ -173,6 +251,7 @@ export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<nu
       void pumping.then(() => {
         over = true
         emit({ ev: "ended" })
+        finished()
       })
       continue
     }
@@ -183,5 +262,6 @@ export async function runHelper(io: HelperIo, deps: HelperDeps = {}): Promise<nu
   // Give the engine a moment to say it ended.
   if (pumping) await Promise.race([pumping, sleep(1500)])
   over = true
+  unlock?.()
   return 0
 }
