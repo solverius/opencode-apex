@@ -6,13 +6,16 @@
 
 import type { ToolDef } from "./call.js"
 
-export type CallMode = "session" | "butler"
+/**
+ * `session`: the butler, only for the open session. `butler`: the butler, for all of them (what the window calls Global). `direct`: no butler,
+ * the voice talks straight to the open session (the 2.4.41 `brain.enabled: false`).
+ */
+export type CallMode = "session" | "butler" | "direct"
+
+const isMode = (value: unknown): value is CallMode => value === "session" || value === "butler" || value === "direct"
 
 /** The mode of a call: the window's choice when it is valid, else the setting. */
-export function modeOf(setting: string | undefined, chosen?: unknown): CallMode {
-  if (chosen === "session" || chosen === "butler") return chosen
-  return setting === "session" ? "session" : "butler"
-}
+export const modeOf = (setting: string | undefined, chosen?: unknown): CallMode => (isMode(chosen) ? chosen : isMode(setting) ? setting : "butler")
 
 export interface Rule {
   readonly action: string

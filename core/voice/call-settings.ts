@@ -29,7 +29,7 @@ export async function callConfigOf(voice: ApexConfig["voice"]): Promise<CallConf
   return {
     enabled: voice.enabled && call.enabled,
     model: call.model,
-    butler: call.mode === "butler",
+    butler: call.mode !== "direct",
     resumeAfterNoise: call.resumeAfterNoise,
     session: call.session,
     vocabulary: call.vocabulary,

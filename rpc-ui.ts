@@ -364,10 +364,12 @@ export const UI_RPC_DEFINITION = {
     "call.status": { input: ANY, output: ANY },
     /** `{ sessionID, directory, lang }` → `{ ok }` or `{ error, code }`. */
     "call.start": { input: ANY, output: ANY },
-    /** `{}` → `{ active, snapshot, sessionID }`. */
+    /** `{}` → `{ active, snapshot, sessionID, scope? }`. */
     "call.state": { input: ANY, output: ANY },
     /** `{ muted }` → `{ ok }`. */
     "call.mute": { input: ANY, output: ANY },
+    /** `{ call?, scope: "session" | "global", sessionID?, originServer? }` → `{ ok }` or `{ error, code }`: what the butler of the running call looks after; it says so aloud, and `call.state` or the sync tells when it changed. */
+    "call.scope": { input: ANY, output: ANY },
     /** `{}` → `{ ok }`. */
     "call.stop": { input: ANY, output: ANY },
     /** `{ sessionID?, directory?, lang, mode?, sameMachine?, pump?, servers? }` → `{ ok, helper: { lang, config, target, credential, context } }` or `{ error, code }`: a call the Desktop app makes (the helper runs on its computer; `target` carries a temporary credential unless the policy allows the key). */

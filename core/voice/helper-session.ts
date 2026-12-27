@@ -1,5 +1,5 @@
 /**
- * The helper's own decider when the server of the session has no apex (mode session, 2.4.42): the voice talks straight to the session and
+ * The helper's own decider when the server of the session has no apex and the call has no butler (`voice.call.mode: "direct"`, 2.4.42): the voice talks straight to the session and
  * nothing else decides. A request becomes a user prompt on that session, its answer is read when it settles and spoken in short form, and a
  * line is said now and then while it works. All requests go through `relay` (the Desktop app makes them on the session's server, with the
  * permissions that server gives the person's app).

@@ -1,5 +1,5 @@
 /**
- * `apex_call_heard` (2.4.42): in a voice call of mode session, the session that already works can say that a word of the transcript was
+ * `apex_call_heard` (2.4.42): in a voice call with no butler (mode direct), the session that already works can say that a word of the transcript was
  * mangled ("said" → "meant"). The call remembers the pair and adds the term to its vocabulary. No skill and no extra model call: the
  * session is already answering. The tool exists only while a call runs (a tool transform that reads the call and is reloaded when a call
  * starts or ends), so it costs nothing in a session that is not on a call.
@@ -12,7 +12,7 @@ import type { Plugin } from "@opencode/plugin/effect"
 export const HEARD_TOOL = "apex_call_heard"
 
 export interface HeardPort {
-  /** A call of mode session is running. */
+  /** A call of mode direct is running. */
   active(): boolean
   /** Hands the pair to the call. False: no call. */
   learn(said: string, meant: string): Promise<boolean>

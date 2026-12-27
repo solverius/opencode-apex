@@ -63,7 +63,7 @@ export function stopCall(): void {
 function contextOf(value: unknown): CallContext | undefined {
   if (typeof value !== "object" || value === null) return undefined
   const raw = value as Record<string, unknown>
-  const mode = raw.mode === "session" || raw.mode === "butler" ? raw.mode : undefined
+  const mode = raw.mode === "session" || raw.mode === "butler" || raw.mode === "direct" ? raw.mode : undefined
   const persona = typeof raw.persona === "object" && raw.persona !== null ? (raw.persona as Record<string, unknown>) : undefined
   const tools = persona && Array.isArray(persona.tools) ? persona.tools.filter((t): t is ToolDef => typeof t === "object" && t !== null && typeof (t as ToolDef).name === "string" && typeof (t as ToolDef).description === "string" && typeof (t as ToolDef).parameters === "object").slice(0, 24).map((t) => ({ type: "function" as const, name: t.name, description: t.description.slice(0, 400), parameters: t.parameters })) : undefined
   const terms = Array.isArray(raw.terms) ? raw.terms.filter((t): t is string => typeof t === "string").slice(0, 64) : undefined

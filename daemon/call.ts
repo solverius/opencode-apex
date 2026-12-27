@@ -168,8 +168,8 @@ export type StartReply = { ok: true } | { error: string; code: string }
 
 /** What the plugin knows about this call and the daemon does not (core/wb-voice-call-rpc.ts): checked again here, it is only ever a hint of limits. */
 export interface CallContext {
-  /** "session" or "butler": the window's choice for this call. Absent: the setting. */
-  readonly mode?: "session" | "butler"
+  /** The mode of this call (core/voice/persona.ts): with a butler in all but "direct". Absent: the setting. */
+  readonly mode?: "session" | "butler" | "direct"
   /** The voice as an OpenCode agent: its prompt, and the OpenCode tools it may run (already checked against its permissions). */
   readonly persona?: { readonly prompt?: string; readonly tools?: readonly ToolDef[] }
   /** Terms found by code, already redacted. */
@@ -1149,7 +1149,7 @@ export function createCallManager(deps: CallDeps): CallManager {
         const target = resolved.target
         const realtime = target.protocol === "openai-realtime"
         const context = request.context ?? {}
-        const butler = context.mode !== undefined ? context.mode === "butler" : cfg.butler === true
+        const butler = context.mode !== undefined ? context.mode !== "direct" : cfg.butler === true
         const persona = context.persona
         const own = realtime ? (persona?.tools ?? []).filter((tool) => typeof tool.name === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(tool.name)).slice(0, 24) : []
         // GPT-Live takes no functions and no free parameters of its own: what is set for them is ignored, and its own delegation goes on.

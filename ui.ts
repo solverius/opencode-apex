@@ -736,8 +736,8 @@ export function register(
       Stream.runForEach((event) => Effect.promise(() => shellLive.onEvent(event as never, (data) => emitShellLive(data as never)))),
       Effect.forkScoped,
     )
-    // The tool of the voice call in mode session (core/voice-call-heard-tool.ts): there only while a call runs.
-    const heardReload = yield* registerHeardTool(ctx, { active: () => runningCall()?.mode === "session" && runningCall()?.stopped === false, learn: learnFix })
+    // The tool of the voice call without a butler (core/voice-call-heard-tool.ts): there only while a call runs.
+    const heardReload = yield* registerHeardTool(ctx, { active: () => runningCall()?.mode === "direct" && runningCall()?.stopped === false, learn: learnFix })
     const toPerson = <T>(body: () => T): T => speaking(ctx, undefined, body)
     const apexUi = yield* ctx.rpc.register(UI_RPC_DEFINITION as never, {
       ...effectHandlers(settingsRpc.handlers, undefined, toPerson),

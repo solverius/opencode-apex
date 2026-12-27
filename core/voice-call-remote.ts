@@ -49,6 +49,8 @@ export interface SyncInput {
   readonly seq?: number
   /** The session of this server the window shows now, or "". */
   readonly view?: string
+  /** The app's key of the server of `view` when it is another one: then `view` is a session of that server. */
+  readonly viewServer?: string
 }
 
 export interface SyncReply {
@@ -67,6 +69,8 @@ export interface RemoteBridge {
   relayJson(server: string): (directory: string) => ServerJson
   /** The session of this server that the app's window shows, or "": it did not say, or it shows something else. */
   view(): string
+  /** The session the window shows, on whatever server: `server` is "" for this one, else the app's key. */
+  screen(): { readonly server: string; readonly sessionID: string }
   /** The last snapshot the helper sent. */
   snapshot(): CallSnapshot | null
   /** The butler asked to pass the call to the butler of `server`. */
@@ -122,6 +126,7 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
   let seq = 0
   let handoff: string | undefined
   let view = ""
+  let viewServer = ""
   let lastSeq = 0
   let lastReply: SyncReply | undefined
   const active = (): boolean => !closed && latest?.phase !== "ended"
@@ -147,7 +152,8 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
     port,
     servers: () => known,
     snapshot: () => latest,
-    view: () => view,
+    view: () => (viewServer === "" ? view : ""),
+    screen: () => ({ server: viewServer, sessionID: view }),
     sync(input) {
       if (typeof input.seq === "number") {
         // The reply was lost on the way: the same one again.
@@ -156,7 +162,10 @@ export function createRemoteBridge(options: { model?: string; now?: () => number
         if (input.seq < lastSeq) return { commands: [], relays: [], active: active() }
         lastSeq = input.seq
       }
-      if (typeof input.view === "string") view = input.view.slice(0, 200)
+      if (typeof input.view === "string") {
+        view = input.view.slice(0, 200)
+        viewServer = typeof input.viewServer === "string" ? input.viewServer.slice(0, 300) : ""
+      }
       if (input.servers) known = input.servers.filter((s) => typeof s.key === "string" && s.key !== "").slice(0, 16).map((s) => ({ key: s.key.slice(0, 300), name: plainLine(String(s.name ?? s.key), 80) }))
       if (input.state) {
         latest = input.state.snapshot
